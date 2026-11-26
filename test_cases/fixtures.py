@@ -43,8 +43,9 @@ def write_table(path):
 
 def namelist(model, *, length, steps=100, eq=20, nsave=10, ndump=50, seed=345,
              temperature=1.0, species=1, pressure=None, iscale=0, swaps=False,
-             avbmc=False, hmc=False, traj="plain"):
+             avbmc=False, hmc=False, traj="plain", vmax0=None):
     logical = lambda flag: ".true." if flag else ".false."
+    vmax_first = 2.0*length if vmax0 is None else vmax0   # NpT area step (iscale 0/1) or edge step (iscale 2)
     sigma = [[1.0, 1.2], [1.2, 1.4]] if species == 2 else [[1.0]]
     epsilon = [[1.0, 1.2], [1.2, 0.8]] if species == 2 else [[1.0]]
     text = f"""&Control_Params
@@ -56,7 +57,7 @@ def namelist(model, *, length, steps=100, eq=20, nsave=10, ndump=50, seed=345,
   avbmc_k_trials=8, avbmc_max_trials=5, n_avbmc={nsave}
 /
 &MC_Params
-  hmax={0.6/length}, omax=0.5, vmax={2.0*length}, 0.5, 0.0, displ_update=.false.,
+  hmax={0.6/length}, omax=0.5, vmax={vmax_first}, 0.5, 0.0, displ_update=.false.,
   temp0={temperature}, temp1={temperature}, npt={logical(pressure is not None)},
   Nvolf=1, iscale={iscale}, pres={pressure if pressure is not None else 0.0},
   seed={seed}, swap_moves={logical(swaps)}, Nswap=1, Nswapf=1
@@ -70,7 +71,7 @@ def namelist(model, *, length, steps=100, eq=20, nsave=10, ndump=50, seed=345,
 /
 """
     if iscale == 2:
-        text = text.replace(f"vmax={2.0*length}, 0.5, 0.0", "vmax=0.5, 0.5, 0.0")
+        text = text.replace(f"vmax={vmax_first}, 0.5, 0.0", "vmax=0.5, 0.5, 0.0")
     name = "HS" if model == "HS" else "LJ"
     text += f"--- {name} SIGMA MATRIX ---\n"
     text += "".join("".join(f"{x:6.3f}" for x in row) + "\n" for row in sigma)

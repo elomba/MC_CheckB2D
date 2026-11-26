@@ -13,6 +13,7 @@ import numpy as np
 from fixtures import ROOT, setup_case
 from gr.check_gr import contact_blocks, replay_contacts
 from hard_disks.reference import henderson
+from hard_disks.kolafa_rottner import Z_of_eta as kolafa_rottner
 from io_checks import atomic_data, check, data_plane
 from lj_lammps.reference import TEMPERATURE, block_stats, static
 
@@ -196,13 +197,13 @@ def hard_disks():
         if try_mc(case, unavailable):
             mean, err = mc_stats(case, eq, hs=True)["P"]
             z = [mean/rho, err/rho]
-            RESULTS[f"{eta} Z vs Henderson"] = comparison(z, [henderson(eta), 0], relative=0.01, sigma=None)
+            RESULTS[f"{eta} Z vs Kolafa-Rottner"] = comparison(z, [kolafa_rottner(eta), 0], relative=0.01, sigma=None)
             if eta > 0.1:
                 RESULTS[f"{eta} Z vs independent MC"] = comparison(z, references[str(eta)]["independent MC"]["Z"])
         if eta > 0.1:
             case = work(test, f"npt_{eta}")
             setup_case(case, "HS", 24, rho*1.02, steps=18000, eq=eq, nsave=100, ndump=22000,
-                       pressure=rho*henderson(eta), iscale=1 if eta == 0.3 else 0)
+                       pressure=rho*kolafa_rottner(eta), iscale=1, vmax0=round(2.3/(rho*1.02), 4))
             if try_mc(case, unavailable):
                 RESULTS[f"{eta} NPT rho"] = comparison(mc_stats(case, eq, hs=True)["rho"], [rho, 0],
                                                         relative=0.01, sigma=None)
@@ -324,7 +325,7 @@ def hs_host(test):
             RESULTS[str(eta)] = {"g_contact": [g_mean, g_se],
                                  **comparison(result, z_ref, relative=1e-4, sigma=None)}
         else:
-            RESULTS[str(eta)] = comparison(result, [henderson(eta), 0], relative=0.01, sigma=None)
+            RESULTS[str(eta)] = comparison(result, [kolafa_rottner(eta), 0], relative=0.01, sigma=None)
 
 
 def avbmc_host():

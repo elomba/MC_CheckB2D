@@ -1,0 +1,35 @@
+Traceback (most recent call last):
+  File "/home/elomba/MC_CheckB2D/test_cases/long/hs_estimator_variants.py", line 42, in <module>
+    out.setdefault(f"{lab} eta={eta} N={nside*nside}", []).append(f.result())
+                                                                  ~~~~~~~~^^
+  File "/usr/lib/python3.14/concurrent/futures/_base.py", line 443, in result
+    return self.__get_result()
+           ~~~~~~~~~~~~~~~~~^^
+  File "/usr/lib/python3.14/concurrent/futures/_base.py", line 395, in __get_result
+    raise self._exception
+  File "/usr/lib/python3.14/concurrent/futures/thread.py", line 86, in run
+    result = ctx.run(self.task)
+  File "/usr/lib/python3.14/concurrent/futures/thread.py", line 73, in run
+    return fn(*args, **kwargs)
+  File "/home/elomba/MC_CheckB2D/test_cases/long/hs_estimator_variants.py", line 28, in run_case
+    m, e = A.mc_stats(case, EQ, hs=True)["P"]
+           ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^
+  File "/home/elomba/MC_CheckB2D/test_cases/acceptance.py", line 75, in mc_stats
+    data = np.loadtxt(case / "run-data.dat")
+  File "/usr/lib/python3/dist-packages/numpy/lib/_npyio_impl.py", line 1397, in loadtxt
+    arr = _read(fname, dtype=dtype, comment=comment, delimiter=delimiter,
+                converters=converters, skiplines=skiprows, usecols=usecols,
+                unpack=unpack, ndmin=ndmin, encoding=encoding,
+                max_rows=max_rows, quote=quotechar)
+  File "/usr/lib/python3/dist-packages/numpy/lib/_npyio_impl.py", line 1048, in _read
+    arr = _load_from_filelike(
+        data, delimiter=delimiter, comment=comment, quote=quote,
+    ...<3 lines>...
+        encoding=encoding, filelike=filelike,
+        byte_converters=byte_converters)
+ValueError: the number of columns changed from 8 to 7 at row 235; use `usecols` to select a subset and avoid this error
+
+real	46m25.730s
+user	667m21.176s
+sys	0m11.152s
+done rc=1

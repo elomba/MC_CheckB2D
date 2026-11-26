@@ -477,10 +477,52 @@ END MODULE Cell
 MODULE mod_hs_virial_accum
    use set_precision
    implicit none
+   Integer :: hs_nbins = 20
+   Real(dkind) :: hs_shell_frac = 0.0025_dkind
+   Character(len=5) :: hs_fit = 'poly2'
+   Logical, Private :: settings_read = .false.
    Integer  :: nsamples_virial = 0
    Real(dkind) :: inv_area_sum = 0.0_dkind, inv_area_sq_sum = 0.0_dkind
    Real(dkind), Allocatable :: counts_accum(:,:)
    contains
+   subroutine read_hs_virial_settings()
+      use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+      Character(len=64) :: setting
+      Integer :: status, nbins
+      Real(dkind) :: shell_frac
+
+      if (settings_read) return
+
+      call get_environment_variable('MCCB_HS_NBINS', setting, status=status)
+      if (status == 0) then
+         nbins = hs_nbins
+         read(setting, *, iostat=status) nbins
+         if (status == 0 .and. nbins > 0) hs_nbins = nbins
+      end if
+
+      ! Keep NBINS*SHELL at or below about 0.05 to fit the near-contact region.
+      call get_environment_variable('MCCB_HS_SHELL', setting, status=status)
+      if (status == 0) then
+         shell_frac = hs_shell_frac
+         read(setting, *, iostat=status) shell_frac
+         if (status == 0 .and. ieee_is_finite(shell_frac)) then
+            if (shell_frac > 0.0_dkind) hs_shell_frac = shell_frac
+         end if
+      end if
+
+      call get_environment_variable('MCCB_HS_FIT', setting, status=status)
+      if (status == 0) then
+         select case (trim(adjustl(setting)))
+         case ('poly2', 'poly1', 'log1')
+            hs_fit = adjustl(setting)
+         end select
+      end if
+
+      write(*,'(A,I0,A,G0,A,A)') 'HS virial histogram: NBINS=', hs_nbins, &
+         ' SHELL=', hs_shell_frac, ' FIT=', trim(hs_fit)
+      settings_read = .true.
+   end subroutine read_hs_virial_settings
+
    subroutine mod_hs_virial_accum_dealloc()
       if (allocated(counts_accum)) deallocate(counts_accum)
       inv_area_sum = 0.0_dkind

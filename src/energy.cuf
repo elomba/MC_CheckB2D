@@ -347,15 +347,13 @@ Subroutine Accumulate_HS_Virial_Histogram()
    Use mod_hs_virial_accum
    Implicit None
 
-   Integer, Parameter :: Nbins = 10
-   Real(dkind), Parameter :: shell_frac = 0.0025_dkind
-
    Integer :: i, j, ti, tj, a, b, pidx, k, npairs_types_tot
    Real(dkind) :: dx, dy, rsq, lx, ly, sigma_ab, delta_ab, inv_area
 
    npairs_types_tot = Npart_types*(Npart_types+1)/2
    If (.not. allocated(counts_accum)) Then
-      Allocate( counts_accum(0:npairs_types_tot-1, Nbins) )
+      Call read_hs_virial_settings()
+      Allocate( counts_accum(0:npairs_types_tot-1, hs_nbins) )
       counts_accum = 0.0_dkind
    End If
 
@@ -367,7 +365,7 @@ Subroutine Accumulate_HS_Virial_Histogram()
    inv_area_sq_sum = inv_area_sq_sum + inv_area**2
    nsamples_virial = nsamples_virial + 1
 
-   ! Pairwise near-contact shell histogram (10 fine bins of width 0.0025*sigma)
+   ! Pairwise near-contact shell histogram with a width set relative to sigma_ab.
    Do i = 0, Natoms-2
       ti = itype(i)
       Do j = i+1, Natoms-1
@@ -375,16 +373,16 @@ Subroutine Accumulate_HS_Virial_Histogram()
          a = min(ti,tj); b = max(ti,tj)
          pidx = a*Npart_types - a*(a-1)/2 + (b-a)
          sigma_ab = sigma_LJ(ti*Npart_types+tj)
-         delta_ab = shell_frac * sigma_ab
+         delta_ab = hs_shell_frac * sigma_ab
 
          ! Compute fine contact bins in double precision from the stored positions.
          dx = Real(r(j*ndim),dkind) - Real(r(i*ndim),dkind)
          dy = Real(r(j*ndim+1),dkind) - Real(r(i*ndim+1),dkind)
          rsq = (lx*(dx-Anint(dx)))**2 + (ly*(dy-Anint(dy)))**2
 
-         If (rsq >= sigma_ab**2 .and. rsq < (sigma_ab+Nbins*delta_ab)**2) Then
+         If (rsq >= sigma_ab**2 .and. rsq < (sigma_ab+hs_nbins*delta_ab)**2) Then
             k = Int((Sqrt(rsq)-sigma_ab)/delta_ab) + 1
-            If (k >= 1 .and. k <= Nbins) counts_accum(pidx,k) = counts_accum(pidx,k) + inv_area
+            If (k >= 1 .and. k <= hs_nbins) counts_accum(pidx,k) = counts_accum(pidx,k) + inv_area
          End If
       End Do
    End Do
@@ -405,17 +403,14 @@ Subroutine HS_Virial_Pressure(P_HS, reset_histogram)
    Real(wp), Intent(Out) :: P_HS
    Logical, Intent(In) :: reset_histogram
 
-   Integer, Parameter :: Nbins = 10
-   Real(dkind), Parameter :: shell_frac = 0.0025_dkind
    Real(dkind), Parameter :: pi = Acos(-1.0_dkind)
 
-   Integer :: i, ti, tj, a, b, pidx, k, npairs_type, valid_bins
-   Real(dkind) :: sigma_ab, delta_ab, rin, rout, rmid, shell_area, xval, yval
-   Real(dkind) :: sumx, sumy, sumxy, sumxx, intercept, denom
+   Integer :: i, a, b, pidx, k, npairs_type
+   Real(dkind) :: sigma_ab, delta_ab, rin, rout, shell_area
    Real(dkind) :: g_contact, sum_term
    Integer, Allocatable :: Ntype(:)
    Real(dkind) :: inv_area_mean, inv_area_sq_mean
-   Real(dkind), Allocatable :: counts(:,:)
+   Real(dkind), Allocatable :: counts(:,:), x(:), g(:)
 
    If (nsamples_virial == 0) Then
       Call Accumulate_HS_Virial_Histogram()
@@ -425,7 +420,7 @@ Subroutine HS_Virial_Pressure(P_HS, reset_histogram)
    inv_area_sq_mean = inv_area_sq_sum / nsamples_virial
 
    Allocate( Ntype(0:Npart_types-1) )
-   Allocate( counts(0:Npart_types*(Npart_types+1)/2-1, Nbins) )
+   Allocate( counts(0:Npart_types*(Npart_types+1)/2-1, hs_nbins), x(hs_nbins), g(hs_nbins) )
    Ntype = 0
 
    ! Convert weighted counts to radial distribution values. At fixed area
@@ -442,7 +437,7 @@ Subroutine HS_Virial_Pressure(P_HS, reset_histogram)
       Do b = a, Npart_types-1
          pidx = a*Npart_types - a*(a-1)/2 + (b-a)
          sigma_ab = sigma_LJ(a*Npart_types+b)
-         delta_ab = shell_frac * sigma_ab
+         delta_ab = hs_shell_frac * sigma_ab
 
          If (a == b) Then
             npairs_type = Ntype(a)*(Ntype(a)-1)/2
@@ -450,65 +445,19 @@ Subroutine HS_Virial_Pressure(P_HS, reset_histogram)
             npairs_type = Ntype(a)*Ntype(b)
          End If
 
-         ! Try Log-Linear fit (ln(g) vs r - sigma) for exponential contact peak; fallback to linear fit
-         sumx = 0.0_wp; sumy = 0.0_wp; sumxy = 0.0_wp; sumxx = 0.0_wp
-         valid_bins = 0
-         Do k = 1, Nbins
+         If (npairs_type <= 0) Cycle
+         Do k = 1, hs_nbins
             rin  = sigma_ab + dble(k-1)*delta_ab
             rout = sigma_ab + dble(k)*delta_ab
-            rmid = 0.5_wp*(rin+rout)
             shell_area = pi*(rout**2 - rin**2)
-            If (npairs_type > 0) Then
-               g_contact = counts(pidx,k) / (dble(npairs_type)*shell_area)
-            Else
-               g_contact = 0.0_wp
-            End If
-
-            If (g_contact > 1.0e-8_wp) Then
-               xval = rmid - sigma_ab
-               yval = log(g_contact)
-               sumx  = sumx  + xval
-               sumy  = sumy  + yval
-               sumxy = sumxy + xval*yval
-               sumxx = sumxx + xval*xval
-               valid_bins = valid_bins + 1
-            End If
+            x(k) = 0.5_wp*(rin+rout) - sigma_ab
+            g(k) = counts(pidx,k) / (dble(npairs_type)*shell_area)
          End Do
 
-         If (valid_bins >= 3) Then
-            denom = dble(valid_bins)*sumxx - sumx*sumx
-            If (abs(denom) > 1.0e-12_dkind) Then
-               intercept = (sumy*sumxx - sumx*sumxy) / denom
-               g_contact = exp(intercept)
-            Else
-               g_contact = exp(sumy / dble(valid_bins))
-            End If
+         If (hs_fit == 'log1') Then
+            g_contact = log1_contact(x, g)
          Else
-            ! Standard linear fallback fit (g vs r - sigma)
-            sumx = 0.0_wp; sumy = 0.0_wp; sumxy = 0.0_wp; sumxx = 0.0_wp
-            Do k = 1, Nbins
-               rin  = sigma_ab + dble(k-1)*delta_ab
-               rout = sigma_ab + dble(k)*delta_ab
-               rmid = 0.5_wp*(rin+rout)
-               shell_area = pi*(rout**2 - rin**2)
-               If (npairs_type > 0) Then
-                  g_contact = counts(pidx,k) / (dble(npairs_type)*shell_area)
-               Else
-                  g_contact = 0.0_wp
-               End If
-               xval = rmid - sigma_ab
-               sumx  = sumx  + xval
-               sumy  = sumy  + g_contact
-               sumxy = sumxy + xval*g_contact
-               sumxx = sumxx + xval*xval
-            End Do
-            denom = dble(Nbins)*sumxx - sumx*sumx
-            If (abs(denom) > 1.0e-12_dkind) Then
-               intercept = (sumy*sumxx - sumx*sumxy) / denom
-               g_contact = intercept
-            Else
-               g_contact = sumy / dble(Nbins)
-            End If
+            g_contact = polynomial_contact(g, hs_fit == 'poly2')
          End If
 
          If (g_contact < 0.0_wp) g_contact = 0.0_wp
@@ -530,6 +479,61 @@ Subroutine HS_Virial_Pressure(P_HS, reset_histogram)
       inv_area_sq_sum = 0.0_dkind
       nsamples_virial = 0
    End If
+
+Contains
+
+   Function polynomial_contact(g, quadratic) Result(contact)
+      Real(dkind), Intent(In) :: g(:)
+      Logical, Intent(In) :: quadratic
+      Real(dkind) :: contact, centered_x(Size(g)), q(Size(g)), mean_x_sq
+      Integer :: k, n
+
+      ! Zero-count bins are observations too. On this uniform grid the
+      ! constant, centered linear and centered quadratic terms are orthogonal.
+      n = Size(g)
+      contact = Sum(g) / dble(n)
+      If (n < 2) Return
+      Do k = 1, n
+         centered_x(k) = (dble(k) - 0.5_dkind) / dble(n) - 0.5_dkind
+      End Do
+
+      ! The rescaled coordinate is -0.5 at contact (r = sigma_ab).
+      contact = contact - 0.5_dkind * Sum(centered_x*g) / Sum(centered_x**2)
+      If (.not. quadratic .or. n < 3) Return
+      mean_x_sq = Sum(centered_x**2) / dble(n)
+      q = centered_x**2 - mean_x_sq
+      contact = contact + (0.25_dkind - mean_x_sq) * Sum(q*g) / Sum(q**2)
+   End Function polynomial_contact
+
+   Function log1_contact(x, g) Result(contact)
+      Real(dkind), Intent(In) :: x(:), g(:)
+      Real(dkind) :: contact, y(Size(g)), sumx, sumy, sumxy, sumxx, denom
+      Logical :: positive(Size(g)), log_fit
+      Integer :: n
+
+      ! Keep the original positive-bin cutoff, three-bin minimum and fallbacks.
+      positive = g > 1.0e-8_wp
+      log_fit = Count(positive) >= 3
+      y = g
+      If (log_fit) Then
+         Where (positive) y = Log(g)
+      Else
+         positive = .true.
+      End If
+
+      n = Count(positive)
+      sumx = Sum(x, mask=positive)
+      sumy = Sum(y, mask=positive)
+      sumxy = Sum(x*y, mask=positive)
+      sumxx = Sum(x*x, mask=positive)
+      denom = dble(n)*sumxx - sumx*sumx
+      If (Abs(denom) > 1.0e-12_dkind) Then
+         contact = (sumy*sumxx - sumx*sumxy) / denom
+      Else
+         contact = sumy / dble(n)
+      End If
+      If (log_fit) contact = Exp(contact)
+   End Function log1_contact
 End Subroutine HS_Virial_Pressure
 
 ! ==============================================================================

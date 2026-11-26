@@ -1,0 +1,19 @@
+mono static E: code TABLE vs LAMMPS table {'a': -1573.86059949, 'b': -1573.86056427, 'rel.diff': -2e-08}
+mono static E: code TABLE vs code LJ {'a': -1573.86059949, 'b': -1573.86067767, 'rel.diff': 5e-08}
+mono static E: LAMMPS table vs LAMMPS analytic (interpolation) {'a': -1573.86056427, 'b': -1573.8609786, 'rel.diff': 2.6e-07}
+mono static E: code LJ vs LAMMPS analytic {'a': -1573.86067767, 'b': -1573.8609786, 'rel.diff': 1.9e-07}
+mono TABLE MC rho=0.3 U/N vs LAMMPS MD {'measured': [-0.6784625000000004, 0.0008003231567705402], 'reference': [-0.6781315641666672, 0.0007717223740712908], 'relative error': 0.00048801, 'passed': True}
+mono TABLE MC rho=0.3 P vs LAMMPS MD {'measured': [0.5337710499999997, 0.0008816278202623359], 'reference': [0.533990425833333, 0.0007504230887453052], 'relative error': 0.00041082, 'passed': True}
+mono TABLE MC rho=0.6 U/N vs LAMMPS MD {'measured': [-1.3638424250000014, 0.0009598580961972875], 'reference': [-1.3634474, 0.00033419818055890936], 'relative error': 0.00028973, 'passed': True}
+mono TABLE MC rho=0.6 P vs LAMMPS MD {'measured': [1.9553783975000019, 0.004421783640280631], 'reference': [1.9533011499999975, 0.0026262898416945153], 'relative error': 0.00106345, 'passed': True}
+binary static E: code TABLE vs LAMMPS table {'a': -610.31106472, 'b': -610.31126789, 'rel.diff': 3.3e-07}
+binary static E: code TABLE vs code LJ {'a': -610.31106472, 'b': -610.31107616, 'rel.diff': 2e-08}
+binary static E: LAMMPS table vs LAMMPS analytic (interpolation) {'a': -610.31126789, 'b': -610.31141366, 'rel.diff': 2.4e-07}
+binary static E: code LJ vs LAMMPS analytic {'a': -610.31107616, 'b': -610.31141366, 'rel.diff': 5.5e-07}
+binary MC U/N: TABLE vs LJ model {'measured': [-1.502939325, 0.0014832868384431627], 'reference': [-1.5018700249999992, 0.002193972744419706], 'relative error': 0.00071198, 'passed': True}
+binary MC P: TABLE vs LJ model {'measured': [0.8479568199999997, 0.007087338441058859], 'reference': [0.8541839525000006, 0.005870608191029712], 'relative error': 0.00729015, 'passed': True}
+
+real	3m26.039s
+user	3m20.892s
+sys	0m3.888s
+done rc=0
