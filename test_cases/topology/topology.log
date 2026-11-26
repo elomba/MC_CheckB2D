@@ -1,0 +1,7 @@
+Warning: ieee_inexact is signaling
+FORTRAN STOP
+4 x 4 passed, 8 neighbor cells, 4 sets
+6 x 6 passed, 8 neighbor cells, 4 sets
+6 x 8 passed, 8 neighbor cells, 4 sets
+10 x 12 passed, 8 neighbor cells, 4 sets
+64 x 64 passed, 8 neighbor cells, 4 sets

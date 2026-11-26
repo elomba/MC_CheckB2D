@@ -42,92 +42,56 @@ Subroutine Volume_Move
    Use cuda_fortran  
    Implicit None
 
-   Integer                         :: I, J, istate
-   Integer, Dimension(0:ndim-1)    :: Nl_aux, Nl_Cell_old      
-   Integer                         :: Indx_Cell, indx_atm_aux, indx_atm_aux2, Nat_Cell_ijk
-   Integer                         :: jmol, jmol2, n1, n2, n3
-   Real(wp)                            :: En_old, Vol_old, Vol_new, Arg, Prob, rnd
-   Real(wp)                            :: wv, rangeP_max
-   Real(wp), Dimension(0:ndim*ndim-1)  :: h_old
-   Real(wp), Dimension(0:ndim-1)       :: Box_old
-   Real(dkind), Dimension(0:ndim-1)       :: W_RU_old, W_RU_aux, W_aux, W_old
-   Logical :: overlap, update_cell
+   Integer :: istate, axis, Nl_aux(0:ndim-1), Nl_Cell_old(0:ndim-1)
+   Real(dkind) :: En_old, Arg
+   Real(wp) :: area_old, area_new, rnd, wv, hmax_old
+   Real(wp) :: h_old(0:ndim*ndim-1), Box_old(0:ndim-1), W_old(0:ndim-1)
+   Real(dkind) :: W_RU_old(0:ndim-1)
+   Logical :: update_cell
  
    ! --------------------------------------------------------------------------
    ! Save old configuration
    ! --------------------------------------------------------------------------
    En_old= En_tot
-   Vol_old = box(0)*box(1)*box(2)
-   Box_old =Box
+   area_old = box_area(h)
+   h_old = h
+   Box_old = Box
    W_RU_old = W_RU
    W_old = W
    Nl_Cell_old = Nl_Cell
-   
-   ! --------------------------------------------------------------------------
-   ! Propose new box dimensions based on scaling mode
-   ! --------------------------------------------------------------------------
+   hmax_old = hmax
+
    Call Random_number(rnd)
-   IF(iscale.eq.0) Then
-     ! Isotropic scaling (cubic symmetry)
-     box(0)=box(0)+(rnd-0.5d00)*vmax(0)
-     box(1)=box(0)
-     box(2)=box(0)
-   ElseIF(iscale.eq.1) Then
-     ! Tetragonal: x=y, z independent
-     box(0)=box(0)+(rnd-0.5d00)*vmax(0)
-     box(1)=box(0)
-     Call Random_number(rnd)
-     box(2)=box(2)+(rnd-0.5d00)*vmax(2)
-   ElseIF(iscale.eq.2) Then
-     ! Orthorhombic: x, y, z all independent
-     box(0)=box(0)+(rnd-0.5d00)*vmax(0)
-     Call Random_number(rnd)
-     box(1)=box(1)+(rnd-0.5d00)*vmax(1)
-     Call Random_number(rnd)
-     box(2)=box(2)+(rnd-0.5d00)*vmax(2)
-   EndIf
-   H_old= H
+   If (iscale == 2) Then
+      Box(0) = Box_old(0) + (rnd-0.5_wp)*vmax(0)
+      Call Random_number(rnd)
+      Box(1) = Box_old(1) + (rnd-0.5_wp)*vmax(1)
+   Else
+      ! A symmetric proposal in area gives the N log(A_new/A_old) Jacobian.
+      area_new = area_old + (rnd-0.5_wp)*vmax(0)
+      If (area_new <= 0.0_wp) Return
+      Box(0:1) = Sqrt(area_new)
+   End If
 
-   ! Update box matrix (diagonal for orthorhombic)
-   H=0.d0
-   H(0)=Box(0)
-   H(4)=Box(1)
-   H(8)=Box(2)
+   wv = 1.10_wp*Maxval(rangeP)
+   Nl_aux(2) = Nz_cells
+   Do axis = 0, 1
+      Nl_aux(axis) = 2*Int(Box(axis)/(2.0_wp*wv))
+      If (Nl_aux(axis) > 64) Nl_aux(axis) = 64*(Nl_aux(axis)/64)
+   End Do
+   If (Any(Nl_aux(0:1) < 4) .Or. Product(Nl_aux(0:1)) > NCell_max) Then
+      Box = Box_old
+      Return
+   End If
 
-   ! --------------------------------------------------------------------------
-   ! Check if cell decomposition needs to be updated
-   ! --------------------------------------------------------------------------
-   Vol_new = box(0)*box(1)*box(2)
-   rangeP_max=maxval(rangeP)
-   wv = 1.10d0*rangeP_max
-   w_aux(:) = (/ wv, wv, wv /)
-   W_RU_aux = W_aux /box 
-   Nl_aux(:) = 1.d0 / W_RU_aux (:)
-   
-   ! Ensure even number of cells (required for checkerboard)
-   If (mod(Nl_aux(0),2)  == 1)  Nl_aux(0) = Nl_aux(0) - 1
-   If(Nl_aux(0) > 64) Nl_aux(0) = 64*((Nl_aux(0)/64))
-
-   If (mod(Nl_aux(1),2)  == 1)  Nl_aux(1) = Nl_aux(1) - 1
-   If(Nl_aux(1) > 64) Nl_aux(1) = 64*((Nl_aux(1)/64))
-
-   If (mod(Nl_aux(2),2)  == 1)  Nl_aux(2) = Nl_aux(2) - 1
-   If(Nl_aux(2) > 64) Nl_aux(2) = 64*((Nl_aux(2)/64))
-
-   if(Nl_aux(0)==2 .or. NL_aux(1) == 2 .or. Nl_aux(2)==2) Then
-       print*, 'your system is too small, sorry!'
-       stop
-   endif
-
-   update_cell=.false.
-   istate=1
-   n1=abs(Nl_aux(0)-Nl_Cell(0))
-   n2=abs(Nl_aux(1)-Nl_Cell(1))
-   n3=abs(Nl_aux(2)-Nl_Cell(2))
+   h(0) = Box(0)
+   h(4) = Box(1)
+   area_new = box_area(h)
+   update_cell = Any(Nl_aux(0:1) /= Nl_Cell(0:1))
+   istate = 1
 
    ! If cell count changed by ≥2, rebuild entire cell structure
-   If(n1.ge.2.or.n2.ge.2.or.n3.ge.2) Then
-       update_cell=.true.
+   If (update_cell) Then
        W_RU =W_RU_old
        Call Convert_CB_RU  ! Convert to regular coordinates with old grid
        Call Update_checkerboard(Nl_aux)  ! Rebuild grid with new dimensions
@@ -140,13 +104,6 @@ Subroutine Volume_Move
        ! Minor change: just rescale cell dimensions
        W_RU(:)=1.0/dble(Nl_Cell(:))
        W(:)=W_RU(:)*Box(:)
-       rangeP_max=maxval(rangeP)
-       if(rangeP_max.gt.W(0).or.rangeP_max.gt.W(1).or.rangeP_max.gt.W(2)) then
-             print*, c_red,'*** Fatal error in MCvol'
-             print*, 'rangeP',rangeP
-             print*, 'W',W, c_reset
-             stop
-       endif
    EndIf 
    ! --------------------------------------------------------------------------
    ! Calculate energy with new box size
@@ -155,21 +112,14 @@ Subroutine Volume_Move
 
    ! --------------------------------------------------------------------------
    ! Metropolis acceptance criterion for NpT ensemble
-   ! ΔA = ΔE + PΔV - NkT*ln(V_new/V_old)
+   ! The configurational Jacobian comes from scaling the two in-plane coordinates.
    ! --------------------------------------------------------------------------
-   Arg= -beta*((En_tot-En_old)+pres*(Vol_new-Vol_old)-dble(Natoms)*log(Vol_new/Vol_old)/beta)
-   Prob = min (1.0, exp(Arg))
+   Arg = -beta*((En_tot-En_old)+pres*(area_new-area_old)) + Natoms*Log(area_new/area_old)
    Call Random_number(rnd)
    
-   If(rnd < Prob ) Then
+   If (rnd < Exp(Min(0.0_dkind, Arg))) Then
         ! ACCEPT: keep new configuration
         nvol_accept=nvol_accept+1 
-        if(update_cell) then
-             ! Finalize energy arrays with new cell structure
-             call energyinitialize(Ndim, Nat_cell_max, Ntot_Cell, &
-                     &   h, Sphere_Cell, List_Cell, &
-                     &   Map_Cell, Nl_Cell, Nat_Cell, DR_Cell,W_RU)
-         endif
    Else
         ! REJECT: restore old configuration
        If(update_cell) Then  
@@ -177,8 +127,7 @@ Subroutine Volume_Move
          Call Convert_CB_RU  
          h = h_old
          Box = Box_old
-         Nl_Cell = Nl_Cell_old
-         Call Update_checkerboard(Nl_Cell)
+         Call Update_checkerboard(Nl_Cell_old)
          call energyinitialize(Ndim, Nat_cell_max, Ntot_Cell, &
                      &   h, Sphere_Cell, List_Cell, &
                      &   Map_Cell, Nl_Cell, Nat_Cell, DR_Cell, W_RU)
@@ -190,6 +139,7 @@ Subroutine Volume_Move
          W = W_old
          Nl_Cell = Nl_Cell_old
        EndIf
+       hmax = hmax_old
        En_tot=En_old
    Endif
 

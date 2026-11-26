@@ -1,0 +1,31 @@
+{
+  "status": "passed",
+  "0.3": {
+    "measured": [
+      -1611.469571810216,
+      0.0
+    ],
+    "reference": [
+      -1611.46961350199,
+      0.0
+    ],
+    "difference": 4.169177395851875e-05,
+    "combined SE": 0.0,
+    "relative error": 2.5871895820558252e-08,
+    "passed": true
+  },
+  "0.6": {
+    "measured": [
+      -3163.663558079861,
+      0.0
+    ],
+    "reference": [
+      -3163.66431686568,
+      0.0
+    ],
+    "difference": 0.0007587858190163388,
+    "combined SE": 0.0,
+    "relative error": 2.398439730066199e-07,
+    "passed": true
+  }
+}

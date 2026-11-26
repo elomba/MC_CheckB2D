@@ -61,14 +61,14 @@ Program MCCB_gpu
    Use mod_hs_virial_accum, only: mod_hs_virial_accum_dealloc
 
    Implicit None
-   Integer :: i, j, ll, Iend, Ieq, vec_shift(6,0:ndim-1), vec(0:ndim-1), k_swap
+   Integer :: i, j, ll, Iend, Ieq, vec_shift(4,0:ndim_phys-1), vec(0:ndim_phys-1), k_swap
    Integer :: ngpus,gpuid,Njumps, Nsteps_DeltaT, Natoms_aux, lammps_devNum
    Integer :: total_sites
    Character(len=256) :: hdr_title, hdr_sep, banner_txt
    Integer :: len_hdr, k, pad_len
 
-   Real(wp) :: rnd, disp(0:ndim-1), start, finish, omaxo, hmaxo, prob_vol, vmaxo(0:ndim-1)
-   Real(wp) :: rnd_vec(ndim), prob_trans, prob_rot, prob_swap, boxmin, W_RU_min
+   Real(wp) :: rnd, disp(0:ndim_phys-1), start, finish, omaxo, hmaxo, prob_vol
+   Real(wp) :: rnd_vec(ndim), prob_trans, prob_rot, prob_swap, W_RU_min, area_step_factor
    Real(wp) :: total_gpu_time
    Real(wp) :: P_HS
    Real(dkind) :: En_tot_old
@@ -135,7 +135,7 @@ Program MCCB_gpu
    Call date_and_time(dt_date, dt_time, dt_zone, dt_values)
 
    write(*,'(A)') c_blue // '========================================================================================' // c_reset
-   write(*,'(A)') c_cyan // '                            HYBRID MCCB-gpu/LAMMPS SIMULATION ENGINE                            ' // c_reset
+   write(*,'(A)') c_cyan // '                            MC_CheckB2D / LAMMPS SIMULATION ENGINE                            ' // c_reset
    write(*,'(A)') c_cyan // '                                     Version 2.9.2                                      ' // c_reset
    write(*,'(A)') c_blue // '----------------------------------------------------------------------------------------' // c_reset
    write(*,'(A)') c_cyan // ' Authors: A. Diaz-Pozuelo, E. Lomba, and E.G. Noya (IQF-CSIC)                           ' // c_reset
@@ -145,22 +145,6 @@ Program MCCB_gpu
       dt_values(1), '-', dt_values(2), '-', dt_values(3), ' at ', &
       dt_values(5), ':', dt_values(6), ':', dt_values(7), c_reset
    write(*,'(A)') c_blue // '----------------------------------------------------------------------------------------' // c_reset
-
-   call gpucount(ngpus)
-   if (devNum >= 0) Then
-      call choosegpu(devNum)
-   endif
-   write(*,"(A,i2,A)") c_cyan // ' *** GPU Devices Available: ' // c_reset, ngpus, ' ***'
-   if (ngpus==0) Then
-      write(*,"(A)") c_red//' *** Fatal error: no gpu available' // c_reset
-      stop
-   endif
-
-   call Print_GPU_Properties()
-
-   write(*,'(A)') c_blue // '========================================================================================' // c_reset
-
-   write(*,*)
 
    ! --------------------------------------------------------------------------
    ! Read input parameters and initial configuration
@@ -172,6 +156,12 @@ Program MCCB_gpu
    end if
    Call load_table_potentials
    Call Read_init_conf
+
+   Call gpucount(ngpus)
+   If (ngpus == 0) Error Stop 'No CUDA GPU available'
+   If (devNum >= 0) Call choosegpu(devNum)
+   Call Print_GPU_Properties()
+   Call upload_potential_to_gpu
    If (avbmc) Allocate(avbmc_cluster_mask(natoms))
 
    ! Calculate total number of sites
@@ -233,9 +223,8 @@ Program MCCB_gpu
       write(*,*)
    EndIf
 
-   If (overlap) Then
-      write(*,'(A)') c_red // ' [ERROR] Overlap in initial configuration!' // c_reset
-      stop
+   If (En_tot >= 1.0e90_dkind) Then
+      Error Stop 'Overlap in initial GPU configuration'
    EndIf
 
    ! --------------------------------------------------------------------------
@@ -244,12 +233,10 @@ Program MCCB_gpu
    Iend=istep_ini+istep_fin
    IEq=istep_ini+Neq
 
-   vec_shift(1,:) = (/  1,  0,  0 /)
-   vec_shift(2,:) = (/ -1,  0,  0 /)
-   vec_shift(3,:) = (/  0,  1,  0 /)
-   vec_shift(4,:) = (/  0, -1,  0 /)
-   vec_shift(5,:) = (/  0,  0,  1 /)
-   vec_shift(6,:) = (/  0,  0, -1 /)
+   vec_shift(1,:) = [ 1,  0]
+   vec_shift(2,:) = [-1,  0]
+   vec_shift(3,:) = [ 0,  1]
+   vec_shift(4,:) = [ 0, -1]
 
    init=1
 
@@ -273,7 +260,7 @@ Program MCCB_gpu
 
    ! Setup temperature annealing schedule
    Njumps=(istep_fin-istep_ini)/Nsave
-   DeltaT=((Temp1-Temp0)/dble(Njumps-1))
+   DeltaT=(Temp1-Temp0)/dble(Max(1,Njumps-1))
    Temp = Temp0
    beta=1.d0/Temp
 
@@ -290,19 +277,19 @@ Program MCCB_gpu
    hdr_title = ''
    If (NpT) Then
       If (pot_int == -1) Then
-         hdr_title = '      Step   P σ³/kT          Density    P_TransN_Trans/step    move/part      P_Vol       vmax       N_Cell'
+         hdr_title = '      Step   Pressure          Density    P_TransN_Trans/step    move/part      P_Vol       vmax       N_Cell'
       ElseIf (pot_int < 1) Then
-         hdr_title = '      Step          En_tot/N   P σ³/kT          Density    P_TransN_Trans/step    move/part      P_Vol       vmax       N_Cell'
+         hdr_title = '      Step          En_tot/N   Pressure          Density    P_TransN_Trans/step    move/part      P_Vol       vmax       N_Cell'
       Else
-         hdr_title = '      Step          En_tot/N   P σ³/kT          Density    P_Trans      P_RotN_Trans/step    move/part      P_Vol       vmax       N_Cell'
+         hdr_title = '      Step          En_tot/N   Pressure          Density    P_Trans      P_RotN_Trans/step    move/part      P_Vol       vmax       N_Cell'
       EndIf
    Else
       If (pot_int == -1) Then
-         hdr_title = '      Step   P σ³/kT        P_TransN_Trans/step    move/part       N_Cell'
+         hdr_title = '      Step   Pressure        P_TransN_Trans/step    move/part       N_Cell'
       ElseIf (pot_int < 1) Then
-         hdr_title = '      Step          En_tot/N   P σ³/kT        P_TransN_Trans/step    move/part       N_Cell'
+         hdr_title = '      Step          En_tot/N   Pressure        P_TransN_Trans/step    move/part       N_Cell'
       Else
-         hdr_title = '      Step          En_tot/N   P σ³/kT    P_Trans      P_RotN_Trans/step    move/part       N_Cell'
+         hdr_title = '      Step          En_tot/N   Pressure    P_Trans      P_RotN_Trans/step    move/part       N_Cell'
       EndIf
    EndIf
 
@@ -367,8 +354,8 @@ Program MCCB_gpu
          ! ====================================================================
          ! MONTE CARLO SWEEP (PARTICLE MOVES)
          ! ====================================================================
-         ! MCsweep() performs 1 full Monte Carlo sweep over all 8 checkerboard
-         ! cell sets (Nset_Cell = 8 in 3D), covering 100% of particles in the box.
+         ! MCsweep() performs 1 full Monte Carlo sweep over all Nset_Cell checkerboard
+         ! sets, covering 100% of particles in the box.
          ! For every particle, subsweepgpu executes Nmove trial move attempts:
          !   - Isotropic models (pot_int < 1): Nmove translation attempts / particle.
          !   - Patchy models (pot_int >= 1): Nmove/2 translations + Nmove/2 rotations
@@ -380,7 +367,7 @@ Program MCCB_gpu
          istat = cudaDeviceSynchronize()
          ! Randomly shift cell boundaries to avoid artifacts
          Call Random_number(rnd)
-         disp(:) = rnd*disp_max(:)
+         disp(:) = rnd*disp_max(0:ndim_phys-1)
          Call Random_number(rnd)
          vec(:)  = vec_shift ( int(rnd*size(vec_shift,1))+1, :)
          Call Shift_Cells(vec,disp)
@@ -467,7 +454,7 @@ Program MCCB_gpu
             ! Put a limit to the displacement
             if(hmax/hmaxo > 1.5d0) hmax=hmaxo*1.5
             if(hmax/hmaxo < 0.5d0) hmax=hmaxo*0.5
-            W_RU_min=minval(W_RU)
+            W_RU_min=minval(W_RU(0:1))
             ! Maximum displacement is limited by half of the minimum W_RU
             ! which is the connected with the sise of subcells
             if(hmax > W_RU_min/2.d0 ) hmax =W_RU_min/2.d0
@@ -485,27 +472,10 @@ Program MCCB_gpu
                if(omax.gt.0.5d0) omax=0.5d0
                if(omax < 0.01d0) omax = 0.01d0
             endif
-            vmaxo(0:2)=vmax(0:2)
-            boxmin=minval(box)
-            ! Autoadjust volume displacements
-            if(prob_vol.eq.0) then
-               vmax(0:2)=vmaxo(0:2)*0.5
-            else
-               if(vmax(0).ne.0) then
-                  vmax(0)=vmax(0)*dabs(prob_vol/0.4d0)
-                  vmax(1)=vmax(0)*box(1)/boxmin
-                  vmax(2)=vmax(0)*box(2)/boxmin
-               else
-                  vmax(1)=vmax(1)*dabs(prob_vol/0.4d0)
-                  vmax(2)=vmax(2)*dabs(prob_vol/0.4d0)
-               endif
-               if(vmax(0)/vmaxo(0) > 1.5d0) vmax(0)=vmaxo(0)*1.5
-               if(vmax(1)/vmaxo(1) > 1.5d0) vmax(1)=vmaxo(1)*1.5
-               if(vmax(2)/vmaxo(2) > 1.5d0) vmax(2)=vmaxo(2)*1.5
-               if(vmax(0)/vmaxo(0) < 0.5d0) vmax(0)=vmaxo(0)*0.5
-               if(vmax(1)/vmaxo(1) < 0.5d0) vmax(1)=vmaxo(1)*0.5
-               if(vmax(2)/vmaxo(2) < 0.5d0) vmax(2)=vmaxo(2)*0.5
-            endif
+            If (NpT) Then
+               area_step_factor = Max(0.5_wp, Min(1.5_wp, prob_vol/0.4_wp))
+               vmax(0:1) = vmax(0:1)*area_step_factor
+            End If
          EndIf
          ! >>> THE DRIFT KILLER: Reset the accumulator from scratch periodically
          ! Doing this every 50 steps takes almost zero time but clears all FP32 noise
@@ -538,7 +508,7 @@ Program MCCB_gpu
          ! Compute Virial Pressure for all systems
          If (pot_int == -1) Then
             Call Convert_CB_RU
-            Call HS_Virial_Pressure(P_virial)
+            Call HS_Virial_Pressure(P_virial, .True.)
             P_HS = P_virial
             Call Accumulate_averages(i, P_virial)
          Else
@@ -666,7 +636,7 @@ Program MCCB_gpu
          EndIf
          If (trim(traj_format) == 'netcdf' .or. trim(traj_format) == 'both') Then
             If (pot_int == -1) Then
-               Call HS_Virial_Pressure(P_HS)
+               If (Mod(i,Nsave) /= 0) Call HS_Virial_Pressure(P_HS, .False.)
                Call netcdf_write_frame(i, Natoms, r, q, itype, h, beta, atom_energies_host, P_HS)
             Else
                Call CB_system_virial_GPU(W_virial, P_virial)

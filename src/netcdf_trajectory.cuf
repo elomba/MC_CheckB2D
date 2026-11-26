@@ -180,7 +180,7 @@ Contains
    Subroutine netcdf_write_frame(istep, natoms, r, q, itype_arr, h, beta, &
       energies, P_virial)
 
-      Use configuration, Only: Ndim
+      Use configuration, Only: Ndim, Lz_2d, box_area
 
       Implicit None
       Integer, Intent(in) :: istep, natoms
@@ -215,7 +215,7 @@ Contains
          Indx = i * Ndim
          coords(1, i+1) = r(Indx) * h(0)
          coords(2, i+1) = r(Indx+1) * h(4)
-         coords(3, i+1) = r(Indx+2) * h(8)
+         coords(3, i+1) = 0.0_wp
       EndDo
 
       ! Fill quaternions
@@ -239,13 +239,12 @@ Contains
       ! Fill stress (convert virial pressure to per-atom stress tensor components so trj_analysis can process it)
       stress(:,:) = 0.0_wp
       If (Present(P_virial)) Then
-         Vol = h(0)*(h(4)*h(8)-h(5)*h(7)) - h(3)*(h(1)*h(8)-h(2)*h(7)) + h(6)*(h(1)*h(5)-h(2)*h(4))
+         Vol = box_area(h)
          If (natoms > 0) Then
             P_val = - Vol * P_virial / dble(natoms)
             Do i = 1, natoms
                stress(1, i) = P_val
                stress(2, i) = P_val
-               stress(3, i) = P_val
             End Do
          End If
       End If
@@ -257,10 +256,10 @@ Contains
       temp = 1.0_wp / beta
 
       ! Cell parameters
-      cell_origin(:) = 0.0_wp
+      cell_origin = [0.0_wp, 0.0_wp, -Lz_2d/2]
       cell_lengths(1) = h(0)
       cell_lengths(2) = h(4)
-      cell_lengths(3) = h(8)
+      cell_lengths(3) = Lz_2d
 
       ! Cell angles (assuming orthogonal box for now)
       ! If you have a triclinic box, calculate angles from h matrix

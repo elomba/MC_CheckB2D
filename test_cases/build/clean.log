@@ -1,0 +1,4 @@
+make: Entering directory '/home/elomba/MC_CheckB2D/src'
+rm -rf build
+rm -f *.o *.mod *.smod test_swap_energy.exe ../bin/MCCB-gpu-v3 ../bin/MCCB-gpu-v4 ../bin/MCCB-gpu ../bin/mc_gpu.exe
+make: Leaving directory '/home/elomba/MC_CheckB2D/src'

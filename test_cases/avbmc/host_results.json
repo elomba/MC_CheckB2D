@@ -1,0 +1,21 @@
+{
+  "status": "passed",
+  "disk mean squared radius": {
+    "measured": [
+      1.127128509415,
+      0.002057648867058747
+    ],
+    "reference": [
+      1.125,
+      0.0
+    ],
+    "difference": 0.0021285094150000905,
+    "combined SE": 0.002057648867058747,
+    "relative error": 0.0018920083688889694,
+    "passed": true
+  },
+  "inside and outside": {
+    "positions checked": 200000,
+    "max |z|": 0
+  }
+}

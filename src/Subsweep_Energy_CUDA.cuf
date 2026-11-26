@@ -10,6 +10,8 @@ module cuda_fortran
   use libm
   use set_precision
   use potential_functions
+  use configuration, only: ndim_phys
+  use Cell, only: nnb_cell, checkerboard_cell, swap_partner_rank
   use potential, only : patch_radial_factor, table_mc, table_mc_dev, table_is_rsq_dev, &
                         has_table_dev, table_rmin_dev, table_rmax_dev, table_N_dev, table_dr_inv_dev, table_V_dev, table_F_dev, &
                         eps_R, eps_CSW, rw_CSW, alpha_CSW, rc_CSW, &
@@ -423,14 +425,14 @@ contains
     real(wp), intent(in), device :: VL0(0:Ntypes*Ntypes-1), XOP(0:Ntypes*Ntypes-1)
     real(wp), intent(in), device :: Vpot_Matrix(0:Ntypes*Npatches_max*Ntypes*Npatches_max-1), h(0:Ndim*Ndim-1)
     real(wp), intent(in), device :: Sphere_Cell(0:Ntot_Cell*Nat_Cell_Max*(Ndim+4)-1)
-    integer, intent(in), device :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1), Map_Cell(0:Ntot_Cell*26-1)
+    integer, intent(in), device :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1), Map_Cell(0:Ntot_Cell*nnb_cell-1)
     integer, intent(in), device :: Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1)
-    real(wp), device, intent(in) :: DR_Cell(0:Ntot_Cell*26*3-1)
+    real(wp), device, intent(in) :: DR_Cell(0:Ntot_Cell*nnb_cell*3-1)
     real(dkind), intent(out), device :: energy(0:Ntot_Cell-1)
     
     integer :: imol, Indx_Cell2, Indx_Cell3, m, indx_atm_aux, Nat_Cell_ijk, Nat_Cell_neigh
-    integer :: Nl0, Nl1, Nl2, ICell, indx_neigh_aux2, imol2, indx_atm_aux2, itypei, indx_neigh_auxp
-    integer :: jcell_x, jcell_y, jcell_z, Indx_Cell, is_overlap
+    integer ::  ICell, indx_neigh_aux2, imol2, indx_atm_aux2, itypei, indx_neigh_auxp
+    integer ::  Indx_Cell, is_overlap
     
     real(wp) :: xi, yi, zi, energ, H11, H12, H13, H21, H22, H23, H31, H32, H33
     real(wp) :: Q0i, Q1i, Q2i, Q3i, Q102, Q112, Q122, Q132, Q10Q11, Q10Q12, Q10Q13, Q11Q12, Q11Q13, Q12Q13
@@ -440,12 +442,7 @@ contains
     a = 1000.0_wp; pi = acos(-1.0_wp); dospi = 2.0_wp*pi
     
     Indx_Cell = (threadIdx%x + (blockIdx%x-1)*blockDim%x) - 1
-    Nl0 = Nl_Cell(0); Nl1 = Nl_Cell(1); Nl2 = Nl_Cell(2)
-    jcell_z = Indx_Cell/(Nl0*Nl1)
-    jcell_y = (Indx_Cell - Nl0*Nl1*jcell_z)/Nl0
-    if (jcell_y == 0 .and. jcell_z == 0) then; jcell_x = Indx_Cell; else; jcell_x = mod(Indx_Cell, jcell_y*Nl0 + jcell_z*Nl0*Nl1); end if
-    
-    if (jcell_x < Nl0 .and. jcell_y < Nl1 .and. jcell_z < Nl2) then
+    if (Indx_Cell < Ntot_Cell) then
         Nat_Cell_ijk = Nat_Cell(Indx_Cell)
         energ = 0.0_wp; energy(Indx_Cell) = energ
         
@@ -476,9 +473,9 @@ contains
                 
                 if (is_overlap == 1) then; energy(Indx_Cell) = 9.0d99; return; end if
                 
-                do ICell = 0, 25
-                    Indx_Cell2 = Map_Cell(Indx_Cell*26 + ICell); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
-                    Indx_Cell3 = Indx_Cell*26*3 + ICell*3
+                do ICell = 0, nnb_cell-1
+                    Indx_Cell2 = Map_Cell(Indx_Cell*nnb_cell + ICell); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
+                    Indx_Cell3 = Indx_Cell*nnb_cell*3 + ICell*3
                     dx_neigh = DR_Cell(Indx_Cell3); dy_neigh = DR_Cell(Indx_Cell3+1); dz_neigh = DR_Cell(Indx_Cell3+2)
                   
                     if (Nat_Cell_neigh > 0) then
@@ -519,14 +516,14 @@ contains
     real(wp), intent(in), device :: VL0(0:Ntypes*Ntypes-1)
     real(wp), intent(in), device :: Vpot_Matrix(0:Ntypes*Npatches_max*Ntypes*Npatches_max-1), h(0:Ndim*Ndim-1)
     real(wp), intent(in), device :: Sphere_Cell(0:Ntot_Cell*Nat_Cell_Max*(Ndim+4)-1)
-    integer, intent(in), device :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1), Map_Cell(0:Ntot_Cell*26-1)
+    integer, intent(in), device :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1), Map_Cell(0:Ntot_Cell*nnb_cell-1)
     integer, intent(in), device :: Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1)
-    real(wp), device, intent(in) :: DR_Cell(0:Ntot_Cell*26*3-1)
+    real(wp), device, intent(in) :: DR_Cell(0:Ntot_Cell*nnb_cell*3-1)
     real(dkind), intent(out), device :: energy(0:Ntot_Cell-1)
     
     integer :: imol, Indx_Cell2, Indx_Cell3, m, indx_atm_aux, Nat_Cell_ijk, Nat_Cell_neigh
-    integer :: Nl0, Nl1, Nl2, ICell, indx_neigh_aux2, imol2, indx_atm_aux2, itypei, indx_neigh_auxp
-    integer :: jcell_x, jcell_y, jcell_z, Indx_Cell, is_overlap
+    integer ::  ICell, indx_neigh_aux2, imol2, indx_atm_aux2, itypei, indx_neigh_auxp
+    integer ::  Indx_Cell, is_overlap
     
     real(wp) :: xi, yi, zi, energ, H11, H12, H13, H21, H22, H23, H31, H32, H33
     real(wp) :: Q0i, Q1i, Q2i, Q3i, Q102, Q112, Q122, Q132, Q10Q11, Q10Q12, Q10Q13, Q11Q12, Q11Q13, Q12Q13
@@ -535,12 +532,7 @@ contains
     pi = acos(-1.0_wp)
     
     Indx_Cell = (threadIdx%x + (blockIdx%x-1)*blockDim%x) - 1
-    Nl0 = Nl_Cell(0); Nl1 = Nl_Cell(1); Nl2 = Nl_Cell(2)
-    jcell_z = Indx_Cell/(Nl0*Nl1)
-    jcell_y = (Indx_Cell - Nl0*Nl1*jcell_z)/Nl0
-    if (jcell_y == 0 .and. jcell_z == 0) then; jcell_x = Indx_Cell; else; jcell_x = mod(Indx_Cell, jcell_y*Nl0 + jcell_z*Nl0*Nl1); end if
-    
-    if (jcell_x < Nl0 .and. jcell_y < Nl1 .and. jcell_z < Nl2) then
+    if (Indx_Cell < Ntot_Cell) then
         Nat_Cell_ijk = Nat_Cell(Indx_Cell)
         energ = 0.0_wp; energy(Indx_Cell) = energ
         
@@ -572,9 +564,9 @@ contains
                 
                 if (is_overlap == 1) then; energy(Indx_Cell) = 9.0d99; return; end if
                 
-                do ICell = 0, 25
-                    Indx_Cell2 = Map_Cell(Indx_Cell*26 + ICell); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
-                    Indx_Cell3 = Indx_Cell*26*3 + ICell*3
+                do ICell = 0, nnb_cell-1
+                    Indx_Cell2 = Map_Cell(Indx_Cell*nnb_cell + ICell); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
+                    Indx_Cell3 = Indx_Cell*nnb_cell*3 + ICell*3
                     dx_neigh = DR_Cell(Indx_Cell3); dy_neigh = DR_Cell(Indx_Cell3+1); dz_neigh = DR_Cell(Indx_Cell3+2)
                   
                     if (Nat_Cell_neigh > 0) then
@@ -804,14 +796,14 @@ attributes(global) subroutine enerGPU(bool_tor, Ndim, Nat_Cell_Max, Ntot_Cell, N
     real(wp), intent(in), device :: VL0(0:Ntypes*Ntypes-1), XOP(0:Ntypes*Ntypes-1)
     real(wp), intent(in), device :: Vpot_Matrix(0:Ntypes*Npatches_max*Ntypes*Npatches_max-1), h(0:Ndim*Ndim-1)
     real(wp), intent(in), device :: Sphere_Cell(0:Ntot_Cell*Nat_Cell_Max*(Ndim+4)-1)
-    integer, intent(in), device :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1), Map_Cell(0:Ntot_Cell*26-1)
+    integer, intent(in), device :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1), Map_Cell(0:Ntot_Cell*nnb_cell-1)
     integer, intent(in), device :: Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1)
-    real(wp), device, intent(in) :: DR_Cell(0:Ntot_Cell*26*3-1)
+    real(wp), device, intent(in) :: DR_Cell(0:Ntot_Cell*nnb_cell*3-1)
     real(dkind), intent(out), device :: energy(0:Ntot_Cell-1)
     
     integer :: imol, Indx_Cell2, Indx_Cell3, m, indx_atm_aux, Nat_Cell_ijk, Nat_Cell_neigh
-    integer :: Nl0, Nl1, Nl2, ICell, indx_neigh_aux2, imol2, indx_atm_aux2, itypei, indx_neigh_auxp
-    integer :: jcell_x, jcell_y, jcell_z, Indx_Cell, is_overlap
+    integer ::  ICell, indx_neigh_aux2, imol2, indx_atm_aux2, itypei, indx_neigh_auxp
+    integer ::  Indx_Cell, is_overlap
     
     real(wp) :: xi, yi, zi, energ, H11, H12, H13, H21, H22, H23, H31, H32, H33
     real(wp) :: Q0i, Q1i, Q2i, Q3i, Q102, Q112, Q122, Q132, Q10Q11, Q10Q12, Q10Q13, Q11Q12, Q11Q13, Q12Q13
@@ -821,12 +813,7 @@ attributes(global) subroutine enerGPU(bool_tor, Ndim, Nat_Cell_Max, Ntot_Cell, N
     a = 1000.0_wp; pi = acos(-1.0_wp); dospi = 2.0_wp*pi
     
     Indx_Cell = (threadIdx%x + (blockIdx%x-1)*blockDim%x) - 1
-    Nl0 = Nl_Cell(0); Nl1 = Nl_Cell(1); Nl2 = Nl_Cell(2)
-    jcell_z = Indx_Cell/(Nl0*Nl1)
-    jcell_y = (Indx_Cell - Nl0*Nl1*jcell_z)/Nl0
-    if (jcell_y == 0 .and. jcell_z == 0) then; jcell_x = Indx_Cell; else; jcell_x = mod(Indx_Cell, jcell_y*Nl0 + jcell_z*Nl0*Nl1); end if
-    
-    if (jcell_x < Nl0 .and. jcell_y < Nl1 .and. jcell_z < Nl2) then
+    if (Indx_Cell < Ntot_Cell) then
         Nat_Cell_ijk = Nat_Cell(Indx_Cell)
         energ = 0.0_wp; energy(Indx_Cell) = energ
         
@@ -858,10 +845,10 @@ attributes(global) subroutine enerGPU(bool_tor, Ndim, Nat_Cell_Max, Ntot_Cell, N
                 
                 if (is_overlap == 1) then; energy(Indx_Cell) = 9.0d99; return; end if
                 
-                ! 2. Evaluate interactions across the 26 NEIGHBORING cells
-                do ICell = 0, 25
-                    Indx_Cell2 = Map_Cell(Indx_Cell*26 + ICell); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
-                    Indx_Cell3 = Indx_Cell*26*3 + ICell*3
+                ! 2. Evaluate interactions across the neighboring cells
+                do ICell = 0, nnb_cell-1
+                    Indx_Cell2 = Map_Cell(Indx_Cell*nnb_cell + ICell); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
+                    Indx_Cell3 = Indx_Cell*nnb_cell*3 + ICell*3
                     dx_neigh = DR_Cell(Indx_Cell3); dy_neigh = DR_Cell(Indx_Cell3+1); dz_neigh = DR_Cell(Indx_Cell3+2)
                   
                     if (Nat_Cell_neigh > 0) then
@@ -898,25 +885,20 @@ attributes(global) subroutine enerGPU(bool_tor, Ndim, Nat_Cell_Max, Ntot_Cell, N
     real(wp), intent(in), device :: range(0:Ntypes*Ntypes-1), sigma_LJ(0:Ntypes*Ntypes-1), epsilon_LJ(0:Ntypes*Ntypes-1)
     real(wp), intent(in), device :: VL0(0:Ntypes*Ntypes-1), h(0:Ndim*Ndim-1)
     real(wp), intent(in), device :: Sphere_Cell(0:Ntot_Cell*Nat_Cell_Max*(Ndim+4)-1)
-    integer, intent(in), device :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1), Map_Cell(0:Ntot_Cell*26-1)
+    integer, intent(in), device :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1), Map_Cell(0:Ntot_Cell*nnb_cell-1)
     integer, intent(in), device :: Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1)
-    real(wp), intent(in), device :: DR_Cell(0:Ntot_Cell*26*3-1)
+    real(wp), intent(in), device :: DR_Cell(0:Ntot_Cell*nnb_cell*3-1)
     real(dkind), intent(out), device :: energy(0:Ntot_Cell-1)
     
     integer :: imol, jmol, l, m, Indx_Cell2, Indx_Cell3, Nat_Cell_ijk, Nat_Cell_neigh
-    integer :: Nl0, Nl1, Nl2, ICell, imol2, jmol2, itypei, itypej, Indx
-    integer :: indx_atm_aux, indx_atm_aux2, indx_neigh_aux2, indx_neigh_auxp, jcell_x, jcell_y, jcell_z, Indx_Cell
+    integer ::  ICell, imol2, jmol2, itypei, itypej, Indx
+    integer :: indx_atm_aux, indx_atm_aux2, indx_neigh_aux2, indx_neigh_auxp, Indx_Cell
     
     real(wp) :: xi, yi, zi, energ, DX, DY, DZ, RSQ, dist, H11, H12, H13, H21, H22, H23, H31, H32, H33, DXP, DYP, DZP
     real(wp) :: dx_neigh, dy_neigh, dz_neigh, Vrad, s_LJ_aux, eps_LJ_aux, VL0_aux, range_aux
 
     Indx_Cell = (threadIdx%x + (blockIdx%x-1)*blockDim%x) - 1
-    Nl0 = Nl_Cell(0); Nl1 = Nl_Cell(1); Nl2 = Nl_Cell(2)
-    jcell_z = Indx_Cell/(Nl0*Nl1)
-    jcell_y = (Indx_Cell - Nl0*Nl1*jcell_z)/Nl0
-    if (jcell_y == 0 .and. jcell_z == 0) then; jcell_x = Indx_Cell; else; jcell_x = mod(Indx_Cell, jcell_y*Nl0 + jcell_z*Nl0*Nl1); end if
-    
-    if (jcell_x < Nl0 .and. jcell_y < Nl1 .and. jcell_z < Nl2) then
+    if (Indx_Cell < Ntot_Cell) then
         Nat_Cell_ijk = Nat_Cell(Indx_Cell)
         energ = 0.0_wp; energy(Indx_Cell) = energ
         
@@ -961,9 +943,9 @@ attributes(global) subroutine enerGPU(bool_tor, Ndim, Nat_Cell_Max, Ntot_Cell, N
               end if
             end do
             
-            do ICell=0,25
-              Indx_Cell2 = Indx_Cell*26 + ICell; Indx_Cell2 = Map_Cell(Indx_Cell2); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
-              Indx_Cell3 = Indx_Cell*26*3 + ICell*3
+            do ICell=0,nnb_cell-1
+              Indx_Cell2 = Indx_Cell*nnb_cell + ICell; Indx_Cell2 = Map_Cell(Indx_Cell2); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
+              Indx_Cell3 = Indx_Cell*nnb_cell*3 + ICell*3
               dx_neigh = DR_Cell(Indx_Cell3); dy_neigh = DR_Cell(Indx_Cell3+1); dz_neigh = DR_Cell(Indx_Cell3+2)
               
               if (Nat_Cell_neigh > 0) then
@@ -1008,7 +990,7 @@ attributes(global) subroutine enerGPU(bool_tor, Ndim, Nat_Cell_Max, Ntot_Cell, N
   ! ==============================================================================
   ! KERNEL: virialGPU_LJ (Isotropic models: Lennard-Jones and Tabulated)
   ! DESCRIPTION: Computes pairwise virial w = r * F = -r * dV/dr for all pairs
-  ! within the cell and its 26 neighbor cells.
+  ! within the cell and its neighboring cells.
   ! ==============================================================================
   attributes(global) subroutine virialGPU_LJ(Ndim, Nat_Cell_Max, Ntot_Cell, Ntypes, &
                                          range, sigma_LJ, epsilon_LJ, h, Sphere_Cell, List_Cell, Map_Cell, Nl_Cell, &
@@ -1017,25 +999,20 @@ attributes(global) subroutine enerGPU(bool_tor, Ndim, Nat_Cell_Max, Ntot_Cell, N
     real(wp), intent(in), device :: range(0:Ntypes*Ntypes-1), sigma_LJ(0:Ntypes*Ntypes-1), epsilon_LJ(0:Ntypes*Ntypes-1)
     real(wp), intent(in), device :: h(0:Ndim*Ndim-1)
     real(wp), intent(in), device :: Sphere_Cell(0:Ntot_Cell*Nat_Cell_Max*(Ndim+4)-1)
-    integer, intent(in), device :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1), Map_Cell(0:Ntot_Cell*26-1)
+    integer, intent(in), device :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1), Map_Cell(0:Ntot_Cell*nnb_cell-1)
     integer, intent(in), device :: Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1)
-    real(wp), intent(in), device :: DR_Cell(0:Ntot_Cell*26*3-1)
+    real(wp), intent(in), device :: DR_Cell(0:Ntot_Cell*nnb_cell*3-1)
     real(dkind), intent(out), device :: virial(0:Ntot_Cell-1)
     
     integer :: imol, jmol, l, m, Indx_Cell2, Indx_Cell3, Nat_Cell_ijk, Nat_Cell_neigh
-    integer :: Nl0, Nl1, Nl2, ICell, imol2, jmol2, itypei, itypej, Indx
-    integer :: indx_atm_aux, indx_atm_aux2, indx_neigh_aux2, indx_neigh_auxp, jcell_x, jcell_y, jcell_z, Indx_Cell
+    integer ::  ICell, imol2, jmol2, itypei, itypej, Indx
+    integer :: indx_atm_aux, indx_atm_aux2, indx_neigh_aux2, indx_neigh_auxp, Indx_Cell
     
     real(wp) :: xi, yi, zi, w_cell, DX, DY, DZ, RSQ, dist, H11, H12, H13, H21, H22, H23, H31, H32, H33, DXP, DYP, DZP
     real(wp) :: dx_neigh, dy_neigh, dz_neigh, w_pair, F_val, s_LJ_aux, eps_LJ_aux, range_aux
 
     Indx_Cell = (threadIdx%x + (blockIdx%x-1)*blockDim%x) - 1
-    Nl0 = Nl_Cell(0); Nl1 = Nl_Cell(1); Nl2 = Nl_Cell(2)
-    jcell_z = Indx_Cell/(Nl0*Nl1)
-    jcell_y = (Indx_Cell - Nl0*Nl1*jcell_z)/Nl0
-    if (jcell_y == 0 .and. jcell_z == 0) then; jcell_x = Indx_Cell; else; jcell_x = mod(Indx_Cell, jcell_y*Nl0 + jcell_z*Nl0*Nl1); end if
-    
-    if (jcell_x < Nl0 .and. jcell_y < Nl1 .and. jcell_z < Nl2) then
+    if (Indx_Cell < Ntot_Cell) then
         Nat_Cell_ijk = Nat_Cell(Indx_Cell)
         w_cell = 0.0_wp; virial(Indx_Cell) = 0.0_dkind
         
@@ -1074,9 +1051,9 @@ attributes(global) subroutine enerGPU(bool_tor, Ndim, Nat_Cell_Max, Ntot_Cell, N
               end if
             end do
             
-            do ICell=0,25
-              Indx_Cell2 = Indx_Cell*26 + ICell; Indx_Cell2 = Map_Cell(Indx_Cell2); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
-              Indx_Cell3 = Indx_Cell*26*3 + ICell*3
+            do ICell=0,nnb_cell-1
+              Indx_Cell2 = Indx_Cell*nnb_cell + ICell; Indx_Cell2 = Map_Cell(Indx_Cell2); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
+              Indx_Cell3 = Indx_Cell*nnb_cell*3 + ICell*3
               dx_neigh = DR_Cell(Indx_Cell3); dy_neigh = DR_Cell(Indx_Cell3+1); dz_neigh = DR_Cell(Indx_Cell3+2)
               
               if (Nat_Cell_neigh > 0) then
@@ -1129,14 +1106,14 @@ attributes(global) subroutine enerGPU(bool_tor, Ndim, Nat_Cell_Max, Ntot_Cell, N
     real(wp), intent(in), device :: VL0(0:Ntypes*Ntypes-1), XOP(0:Ntypes*Ntypes-1)
     real(wp), intent(in), device :: Vpot_Matrix(0:Ntypes*Npatches_max*Ntypes*Npatches_max-1), h(0:Ndim*Ndim-1)
     real(wp), intent(in), device :: Sphere_Cell(0:Ntot_Cell*Nat_Cell_Max*(Ndim+4)-1)
-    integer, intent(in), device :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1), Map_Cell(0:Ntot_Cell*26-1)
+    integer, intent(in), device :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1), Map_Cell(0:Ntot_Cell*nnb_cell-1)
     integer, intent(in), device :: Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1)
-    real(wp), device, intent(in) :: DR_Cell(0:Ntot_Cell*26*3-1)
+    real(wp), device, intent(in) :: DR_Cell(0:Ntot_Cell*nnb_cell*3-1)
     real(dkind), intent(out), device :: virial(0:Ntot_Cell-1)
     
     integer :: imol, jmol, l, m, Indx_Cell2, Indx_Cell3, Nat_Cell_ijk, Nat_Cell_neigh
-    integer :: Nl0, Nl1, Nl2, ICell, imol2, jmol2, itypei, itypej, Indx
-    integer :: indx_atm_aux, indx_atm_aux2, indx_neigh_aux2, indx_neigh_auxp, jcell_x, jcell_y, jcell_z, Indx_Cell
+    integer ::  ICell, imol2, jmol2, itypei, itypej, Indx
+    integer :: indx_atm_aux, indx_atm_aux2, indx_neigh_aux2, indx_neigh_auxp, Indx_Cell
     
     real(wp) :: xi, yi, zi, w_cell, DX, DY, DZ, RSQ, dist, H11, H12, H13, H21, H22, H23, H31, H32, H33, DXP, DYP, DZP
     real(wp) :: dx_neigh, dy_neigh, dz_neigh, w_pair, F_val, s_LJ_aux, eps_LJ_aux, range_aux, VL0_aux, XOP_aux
@@ -1147,12 +1124,7 @@ attributes(global) subroutine enerGPU(bool_tor, Ndim, Nat_Cell_Max, Ntot_Cell, N
     a = 1000.0_wp; pi = acos(-1.0_wp); dospi = 2.0_wp*pi
 
     Indx_Cell = (threadIdx%x + (blockIdx%x-1)*blockDim%x) - 1
-    Nl0 = Nl_Cell(0); Nl1 = Nl_Cell(1); Nl2 = Nl_Cell(2)
-    jcell_z = Indx_Cell/(Nl0*Nl1)
-    jcell_y = (Indx_Cell - Nl0*Nl1*jcell_z)/Nl0
-    if (jcell_y == 0 .and. jcell_z == 0) then; jcell_x = Indx_Cell; else; jcell_x = mod(Indx_Cell, jcell_y*Nl0 + jcell_z*Nl0*Nl1); end if
-    
-    if (jcell_x < Nl0 .and. jcell_y < Nl1 .and. jcell_z < Nl2) then
+    if (Indx_Cell < Ntot_Cell) then
         Nat_Cell_ijk = Nat_Cell(Indx_Cell)
         w_cell = 0.0_wp; virial(Indx_Cell) = 0.0_dkind
         
@@ -1227,9 +1199,9 @@ attributes(global) subroutine enerGPU(bool_tor, Ndim, Nat_Cell_Max, Ntot_Cell, N
               end if
             end do
             
-            do ICell = 0, 25
-              Indx_Cell2 = Indx_Cell*26 + ICell; Indx_Cell2 = Map_Cell(Indx_Cell2); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
-              Indx_Cell3 = Indx_Cell*26*3 + ICell*3
+            do ICell = 0, nnb_cell-1
+              Indx_Cell2 = Indx_Cell*nnb_cell + ICell; Indx_Cell2 = Map_Cell(Indx_Cell2); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
+              Indx_Cell3 = Indx_Cell*nnb_cell*3 + ICell*3
               dx_neigh = DR_Cell(Indx_Cell3); dy_neigh = DR_Cell(Indx_Cell3+1); dz_neigh = DR_Cell(Indx_Cell3+2)
               
               if (Nat_Cell_neigh > 0) then
@@ -1312,14 +1284,14 @@ attributes(global) subroutine enerGPU(bool_tor, Ndim, Nat_Cell_Max, Ntot_Cell, N
     real(wp), intent(in), device :: VL0(0:Ntypes*Ntypes-1)
     real(wp), intent(in), device :: Vpot_Matrix(0:Ntypes*Npatches_max*Ntypes*Npatches_max-1), h(0:Ndim*Ndim-1)
     real(wp), intent(in), device :: Sphere_Cell(0:Ntot_Cell*Nat_Cell_Max*(Ndim+4)-1)
-    integer, intent(in), device :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1), Map_Cell(0:Ntot_Cell*26-1)
+    integer, intent(in), device :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1), Map_Cell(0:Ntot_Cell*nnb_cell-1)
     integer, intent(in), device :: Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1)
-    real(wp), device, intent(in) :: DR_Cell(0:Ntot_Cell*26*3-1)
+    real(wp), device, intent(in) :: DR_Cell(0:Ntot_Cell*nnb_cell*3-1)
     real(dkind), intent(out), device :: virial(0:Ntot_Cell-1)
     
     integer :: imol, jmol, l, m, Indx_Cell2, Indx_Cell3, Nat_Cell_ijk, Nat_Cell_neigh
-    integer :: Nl0, Nl1, Nl2, ICell, imol2, jmol2, itypei, itypej, Indx
-    integer :: indx_atm_aux, indx_atm_aux2, indx_neigh_aux2, indx_neigh_auxp, jcell_x, jcell_y, jcell_z, Indx_Cell
+    integer ::  ICell, imol2, jmol2, itypei, itypej, Indx
+    integer :: indx_atm_aux, indx_atm_aux2, indx_neigh_aux2, indx_neigh_auxp, Indx_Cell
     
     real(wp) :: xi, yi, zi, w_cell, DX, DY, DZ, RSQ, dist, H11, H12, H13, H21, H22, H23, H31, H32, H33, DXP, DYP, DZP
     real(wp) :: dx_neigh, dy_neigh, dz_neigh, w_core, w_patches, F_val, s_LJ_aux, eps_LJ_aux, range_aux, VL0_aux
@@ -1327,12 +1299,7 @@ attributes(global) subroutine enerGPU(bool_tor, Ndim, Nat_Cell_Max, Ntot_Cell, N
     real(wp) :: Q102, Q112, Q122, Q132, Q10Q11, Q10Q12, Q10Q13, Q11Q12, Q11Q13, Q12Q13
 
     Indx_Cell = (threadIdx%x + (blockIdx%x-1)*blockDim%x) - 1
-    Nl0 = Nl_Cell(0); Nl1 = Nl_Cell(1); Nl2 = Nl_Cell(2)
-    jcell_z = Indx_Cell/(Nl0*Nl1)
-    jcell_y = (Indx_Cell - Nl0*Nl1*jcell_z)/Nl0
-    if (jcell_y == 0 .and. jcell_z == 0) then; jcell_x = Indx_Cell; else; jcell_x = mod(Indx_Cell, jcell_y*Nl0 + jcell_z*Nl0*Nl1); end if
-    
-    if (jcell_x < Nl0 .and. jcell_y < Nl1 .and. jcell_z < Nl2) then
+    if (Indx_Cell < Ntot_Cell) then
         Nat_Cell_ijk = Nat_Cell(Indx_Cell)
         w_cell = 0.0_wp; virial(Indx_Cell) = 0.0_dkind
         
@@ -1394,9 +1361,9 @@ attributes(global) subroutine enerGPU(bool_tor, Ndim, Nat_Cell_Max, Ntot_Cell, N
               end if
             end do
             
-            do ICell = 0, 25
-              Indx_Cell2 = Indx_Cell*26 + ICell; Indx_Cell2 = Map_Cell(Indx_Cell2); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
-              Indx_Cell3 = Indx_Cell*26*3 + ICell*3
+            do ICell = 0, nnb_cell-1
+              Indx_Cell2 = Indx_Cell*nnb_cell + ICell; Indx_Cell2 = Map_Cell(Indx_Cell2); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
+              Indx_Cell3 = Indx_Cell*nnb_cell*3 + ICell*3
               dx_neigh = DR_Cell(Indx_Cell3); dy_neigh = DR_Cell(Indx_Cell3+1); dz_neigh = DR_Cell(Indx_Cell3+2)
               
               if (Nat_Cell_neigh > 0) then
@@ -1461,25 +1428,20 @@ attributes(global) subroutine enerGPU(bool_tor, Ndim, Nat_Cell_Max, Ntot_Cell, N
     integer, intent(in), value :: Ndim, Nat_Cell_Max, Ntot_Cell, Ntypes
     real(wp), intent(in), device :: sigma_LJ(0:Ntypes*Ntypes-1), h(0:Ndim*Ndim-1)
     real(wp), intent(in), device :: Sphere_Cell(0:Ntot_Cell*Nat_Cell_Max*(Ndim+4)-1)
-    integer, intent(in), device :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1), Map_Cell(0:Ntot_Cell*26-1)
+    integer, intent(in), device :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1), Map_Cell(0:Ntot_Cell*nnb_cell-1)
     integer, intent(in), device :: Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1)
-    real(wp), intent(in), device :: DR_Cell(0:Ntot_Cell*26*3-1)
+    real(wp), intent(in), device :: DR_Cell(0:Ntot_Cell*nnb_cell*3-1)
     real(dkind), intent(out), device :: energy(0:Ntot_Cell-1)
 
     integer :: imol, jmol, l, m, Indx_Cell2, Indx_Cell3, Nat_Cell_ijk, Nat_Cell_neigh
-    integer :: Nl0, Nl1, Nl2, ICell, imol2, jmol2, itypei, itypej, Indx
-    integer :: indx_atm_aux, indx_atm_aux2, indx_neigh_aux2, indx_neigh_auxp, jcell_x, jcell_y, jcell_z, Indx_Cell
+    integer ::  ICell, imol2, jmol2, itypei, itypej, Indx
+    integer :: indx_atm_aux, indx_atm_aux2, indx_neigh_aux2, indx_neigh_auxp, Indx_Cell
 
     real(wp) :: xi, yi, zi, DX, DY, DZ, RSQ, H11, H12, H13, H21, H22, H23, H31, H32, H33, DXP, DYP, DZP
     real(wp) :: dx_neigh, dy_neigh, dz_neigh, s_HS_aux
 
     Indx_Cell = (threadIdx%x + (blockIdx%x-1)*blockDim%x) - 1
-    Nl0 = Nl_Cell(0); Nl1 = Nl_Cell(1); Nl2 = Nl_Cell(2)
-    jcell_z = Indx_Cell/(Nl0*Nl1)
-    jcell_y = (Indx_Cell - Nl0*Nl1*jcell_z)/Nl0
-    if (jcell_y == 0 .and. jcell_z == 0) then; jcell_x = Indx_Cell; else; jcell_x = mod(Indx_Cell, jcell_y*Nl0 + jcell_z*Nl0*Nl1); end if
-
-    if (jcell_x < Nl0 .and. jcell_y < Nl1 .and. jcell_z < Nl2) then
+    if (Indx_Cell < Ntot_Cell) then
         Nat_Cell_ijk = Nat_Cell(Indx_Cell)
         energy(Indx_Cell) = 0.0_wp
 
@@ -1509,9 +1471,9 @@ attributes(global) subroutine enerGPU(bool_tor, Ndim, Nat_Cell_Max, Ntot_Cell, N
               end if
             end do
 
-            do ICell=0,25
-              Indx_Cell2 = Indx_Cell*26 + ICell; Indx_Cell2 = Map_Cell(Indx_Cell2); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
-              Indx_Cell3 = Indx_Cell*26*3 + ICell*3
+            do ICell=0,nnb_cell-1
+              Indx_Cell2 = Indx_Cell*nnb_cell + ICell; Indx_Cell2 = Map_Cell(Indx_Cell2); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
+              Indx_Cell3 = Indx_Cell*nnb_cell*3 + ICell*3
               dx_neigh = DR_Cell(Indx_Cell3); dy_neigh = DR_Cell(Indx_Cell3+1); dz_neigh = DR_Cell(Indx_Cell3+2)
 
               if (Nat_Cell_neigh > 0) then
@@ -2036,24 +1998,24 @@ attributes(device) subroutine evaluate_cell_interactions( &
         integer, value :: nstates
         integer, device, intent(inout) :: overlap_error(0:Ntot_Cell-1)
         integer, device, intent(in) :: Npatches(0:Ntypes-1), Ntor_angle(0:Ntypes*Npatches_max-1)
-        integer, device, intent(in) :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1), Map_Cell(0:Ntot_Cell*26-1)
-        integer, device, intent(in) :: Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1), Offset_CB(0:Ndim-1)
+        integer, device, intent(in) :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1), Map_Cell(0:Ntot_Cell*nnb_cell-1)
+        integer, device, intent(in) :: Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1), Offset_CB(0:ndim_phys-1)
         integer, device, intent(inout) :: Ntras_ac(0:Ntot_Cell-1), Nrot_ac(0:Ntot_Cell-1)
         integer, value :: bool_tor, Ndim, Nmove, Nat_Cell_Max, Ntot_Cell, Nsubset_Cell, Npatches_max, Ntor_max, Ntypes
         real(wp), device, intent(in) :: patch(0:Ntypes*Npatches_max*Ndim-1), ref_tor(0:Ntypes*Npatches_max*Ndim-1)
         real(wp), device, intent(in) :: sigma_jon(0:Ntypes*Npatches_max-1), sigma_LJ(0:Ntypes*Ntypes-1), epsilon_LJ(0:Ntypes*Ntypes-1)
         real(wp), device, intent(in) :: rangeP(0:Ntypes*Ntypes-1), VL0(0:Ntypes*Ntypes-1), XOP(0:Ntypes*Ntypes-1)
         real(wp), device, intent(in) :: tor_angle(0:Ntypes*Npatches_max*Ntor_max-1), Vpot_Matrix(0:Ntypes*Npatches_max*Ntypes*Npatches_max-1)
-        real(wp), device, intent(in) :: h(0:Ndim*Ndim-1), DR_Cell(0:Ntot_Cell*26*3-1)
+        real(wp), device, intent(in) :: h(0:Ndim*Ndim-1), DR_Cell(0:Ntot_Cell*nnb_cell*3-1)
         real(dkind), device, intent(in) :: W_RU(0:Ndim-1)
         real(wp), value :: sigma_tor, beta, hmax, omax
         real(wp), device, intent(inout) :: Sphere_Cell(0:Ntot_Cell*Nat_Cell_Max*(Ndim+4)-1)
         real(dkind), device, intent(out) :: Delta_energy(0:Ntot_Cell-1)
 
-        integer :: Nl0, Nl1, Nl2, Nl02, Nl12, Nl22, Indx_Rnd, indx_atm_aux, indx_atm_aux2
+        integer ::  Indx_Rnd, indx_atm_aux, indx_atm_aux2
         integer :: j, l, s, overlap, imol, ICELL, indx_test, jmol, ntrasa, nrota
         integer :: Indx_Cell2, Indx_Cell3, Nat_Cell_neigh, indx_neigh_aux2, itras, indx_neigh_auxp, imol2, jmol2, itypej
-        integer :: i, indx_thread, indx_rnd_x, indx_rnd_y, indx_rnd_z, jcell_x, jcell_y, jcell_z
+        integer :: i, indx_thread
         integer :: is_overlap, is_fatal_overlap
         
         integer, shared :: Indx_Cell, Nat_Cell_ijk, itypei, Npatchesi
@@ -2067,15 +2029,10 @@ attributes(device) subroutine evaluate_cell_interactions( &
         integer, shared :: overlap_aux(0:NTHREAD-1)
 
         a = 1000.0_wp; pi = acos(-1.0_wp); dospi = 2.0_wp*pi
-        indx_rnd = blockIdx%x - 1; Nl0 = Nl_Cell(0); Nl1 = Nl_Cell(1); Nl2 = Nl_Cell(2); Nl02 = Nl0/2; Nl12 = Nl1/2; Nl22 = Nl2/2
-        indx_rnd_z = indx_rnd/(Nl02*Nl12); indx_rnd_y = (indx_rnd - Nl02*Nl12*indx_rnd_z)/Nl02
-        if (indx_rnd_y == 0 .and. indx_rnd_z == 0) then; indx_rnd_x = indx_rnd; else; indx_rnd_x = mod(indx_rnd, indx_rnd_y*Nl02 + indx_rnd_z*Nl02*Nl12); end if
-        jcell_x = 2*indx_rnd_x + Offset_CB(0); jcell_y = 2*indx_rnd_y + Offset_CB(1); jcell_z = 2*indx_rnd_z + Offset_CB(2)
+        Indx_Rnd = blockIdx%x - 1
         indx_thread = threadIdx%x - 1
-
-        if (jcell_x < Nl0 .and. jcell_y < Nl1 .and. jcell_z < Nl2) then
-            Indx_Cell = mod(jcell_x+Nl0, Nl0) + mod(jcell_y+Nl1, Nl1)*Nl0 + mod(jcell_z+Nl2, Nl2)*Nl0*Nl1
-            Indx_Rnd = mod(indx_rnd_x+Nl02, Nl02) + mod(indx_rnd_y+Nl12, Nl12)*Nl02 + mod(indx_rnd_z+Nl22, Nl22)*Nl02*Nl12
+        if (Indx_Rnd < Nsubset_Cell) then
+          Indx_Cell = checkerboard_cell(Indx_Rnd, Nl_Cell(0), Offset_CB(0), Offset_CB(1))
             Nat_Cell_ijk = Nat_Cell(Indx_Cell)
             DE = 0.0_wp; ntrasa = 0; nrota = 0
             call syncthreads()
@@ -2098,7 +2055,7 @@ attributes(device) subroutine evaluate_cell_interactions( &
                                 itras = 1
                                 Dmove_x = Dx_old + (curand_uniform(RND_state(Indx_Rnd))-0.5_wp)*hmax
                                 Dmove_y = Dy_old + (curand_uniform(RND_state(Indx_Rnd))-0.5_wp)*hmax
-                                Dmove_z = Dz_old + (curand_uniform(RND_state(Indx_Rnd))-0.5_wp)*hmax
+                                Dmove_z = Dz_old
                                 Qmove_0 = Q0_old; Qmove_1 = Q1_old; Qmove_2 = Q2_old; Qmove_3 = Q3_old
                             else
                                 itras = 0; Dmove_x = Dx_old; Dmove_y = Dy_old; Dmove_z = Dz_old
@@ -2112,7 +2069,7 @@ attributes(device) subroutine evaluate_cell_interactions( &
                             itras = 1
                             Dmove_x = Dx_old + (curand_uniform(RND_state(Indx_Rnd))-0.5_wp)*hmax
                             Dmove_y = Dy_old + (curand_uniform(RND_state(Indx_Rnd))-0.5_wp)*hmax
-                            Dmove_z = Dz_old + (curand_uniform(RND_state(Indx_Rnd))-0.5_wp)*hmax
+                            Dmove_z = Dz_old
                             Qmove_0 = Q0_old; Qmove_1 = Q1_old; Qmove_2 = Q2_old; Qmove_3 = Q3_old
                         endif
                     end if
@@ -2120,7 +2077,7 @@ attributes(device) subroutine evaluate_cell_interactions( &
                     entot_old(indx_thread) = 0.0_wp; entot_new(indx_thread) = 0.0_wp; overlap_aux(indx_thread) = 0
                     call syncthreads()
 
-                    if (abs(Dmove_x) < 0.5_wp*W_RU(0) .and. abs(Dmove_y) < 0.5_wp*W_RU(1) .and. abs(Dmove_z) < 0.5_wp*W_RU(2)) then
+                    if (abs(Dmove_x) < 0.5_wp*W_RU(0) .and. abs(Dmove_y) < 0.5_wp*W_RU(1)) then
                         if (indx_thread == 0) then
                             ener_old = 0.0d0; ener_new = 0.0d0; overlap  = 0
                             do j=0, Nat_Cell_ijk-1
@@ -2149,9 +2106,9 @@ attributes(device) subroutine evaluate_cell_interactions( &
                             entot_old(indx_thread) = ener_old; entot_new(indx_thread) = ener_new; overlap_aux(indx_thread) = overlap
                         else
                             ICELL = indx_thread - 1; ener_old = 0.0d0; ener_new = 0.0d0; overlap  = 0
-                            if (ICELL < 26) then
-                                Indx_Cell2 = Indx_Cell*26 + ICELL; Indx_Cell2 = Map_Cell(Indx_Cell2); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
-                                Indx_Cell3 = Indx_Cell*26*3 + ICELL*3
+                            if (ICELL < nnb_cell) then
+                                Indx_Cell2 = Indx_Cell*nnb_cell + ICELL; Indx_Cell2 = Map_Cell(Indx_Cell2); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
+                                Indx_Cell3 = Indx_Cell*nnb_cell*3 + ICELL*3
                                 dx_neigh = DR_Cell(Indx_Cell3); dy_neigh = DR_Cell(Indx_Cell3+1); dz_neigh = DR_Cell(Indx_Cell3+2)
                                 if (Nat_Cell_neigh > 0) then
                                     indx_neigh_aux2 = Indx_Cell2 * Nat_Cell_Max * 7; indx_neigh_auxp = Indx_Cell2 * Nat_Cell_Max * 2
@@ -2186,10 +2143,10 @@ attributes(device) subroutine evaluate_cell_interactions( &
 
                         if (indx_thread == 0) then
                             overlap = 0
-                            do i=0,26; if (overlap_aux(i) == 1) overlap = 1; end do
+                            do i=0,nnb_cell; if (overlap_aux(i) == 1) overlap = 1; end do
                             if (overlap == 0) then
                                 ener_old = 0.0_wp; ener_new = 0.0_wp
-                                do i=0,26; ener_old = ener_old + entot_old(i); ener_new = ener_new + entot_new(i); end do
+                                do i=0,nnb_cell; ener_old = ener_old + entot_old(i); ener_new = ener_new + entot_new(i); end do
                                 de1 = ener_new - ener_old; prob = exp(-beta*de1)
                                 if (curand_uniform(RND_state(Indx_Rnd)) < prob) then
                                     Sphere_Cell(imol  ) = Dmove_x; Sphere_Cell(imol+1) = Dmove_y; Sphere_Cell(imol+2) = Dmove_z
@@ -2225,24 +2182,24 @@ attributes(device) subroutine evaluate_cell_interactions( &
         integer, value :: nstates
         integer, device, intent(inout) :: overlap_error(0:Ntot_Cell-1)
         integer, device, intent(in) :: Npatches(0:Ntypes-1)
-        integer, device, intent(in) :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1), Map_Cell(0:Ntot_Cell*26-1)
-        integer, device, intent(in) :: Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1), Offset_CB(0:Ndim-1)
+        integer, device, intent(in) :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1), Map_Cell(0:Ntot_Cell*nnb_cell-1)
+        integer, device, intent(in) :: Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1), Offset_CB(0:ndim_phys-1)
         integer, device, intent(inout) :: Ntras_ac(0:Ntot_Cell-1), Nrot_ac(0:Ntot_Cell-1)
         integer, value :: Ndim, Nmove, Nat_Cell_Max, Ntot_Cell, Nsubset_Cell, Npatches_max, Ntypes
         real(wp), device, intent(in) :: patch(0:Ntypes*Npatches_max*Ndim-1)
         real(wp), device, intent(in) :: sigma_LJ(0:Ntypes*Ntypes-1), epsilon_LJ(0:Ntypes*Ntypes-1)
         real(wp), device, intent(in) :: rangeP(0:Ntypes*Ntypes-1), VL0(0:Ntypes*Ntypes-1)
         real(wp), device, intent(in) :: Vpot_Matrix(0:Ntypes*Npatches_max*Ntypes*Npatches_max-1)
-        real(wp), device, intent(in) :: h(0:Ndim*Ndim-1), DR_Cell(0:Ntot_Cell*26*3-1)
+        real(wp), device, intent(in) :: h(0:Ndim*Ndim-1), DR_Cell(0:Ntot_Cell*nnb_cell*3-1)
         real(dkind), device, intent(in) :: W_RU(0:Ndim-1)
         real(wp), value :: beta, hmax, omax, sigp_factor, Rcp_factor, Rc_factor
         real(wp), device, intent(inout) :: Sphere_Cell(0:Ntot_Cell*Nat_Cell_Max*(Ndim+4)-1)
         real(dkind), device, intent(out) :: Delta_energy(0:Ntot_Cell-1)
 
-        integer :: Nl0, Nl1, Nl2, Nl02, Nl12, Nl22, Indx_Rnd, indx_atm_aux, indx_atm_aux2
+        integer ::  Indx_Rnd, indx_atm_aux, indx_atm_aux2
         integer :: j, l, s, overlap, imol, ICELL, indx_test, jmol, ntrasa, nrota
         integer :: Indx_Cell2, Indx_Cell3, Nat_Cell_neigh, indx_neigh_aux2, itras, indx_neigh_auxp, imol2, jmol2, itypej
-        integer :: i, indx_thread, indx_rnd_x, indx_rnd_y, indx_rnd_z, jcell_x, jcell_y, jcell_z
+        integer :: i, indx_thread
         integer :: is_overlap, is_fatal_overlap
         
         integer, shared :: Indx_Cell, Nat_Cell_ijk, itypei, Npatchesi
@@ -2256,15 +2213,10 @@ attributes(device) subroutine evaluate_cell_interactions( &
         integer, shared :: overlap_aux(0:NTHREAD-1)
 
         pi = acos(-1.0_wp)
-        indx_rnd = blockIdx%x - 1; Nl0 = Nl_Cell(0); Nl1 = Nl_Cell(1); Nl2 = Nl_Cell(2); Nl02 = Nl0/2; Nl12 = Nl1/2; Nl22 = Nl2/2
-        indx_rnd_z = indx_rnd/(Nl02*Nl12); indx_rnd_y = (indx_rnd - Nl02*Nl12*indx_rnd_z)/Nl02
-        if (indx_rnd_y == 0 .and. indx_rnd_z == 0) then; indx_rnd_x = indx_rnd; else; indx_rnd_x = mod(indx_rnd, indx_rnd_y*Nl02 + indx_rnd_z*Nl02*Nl12); end if
-        jcell_x = 2*indx_rnd_x + Offset_CB(0); jcell_y = 2*indx_rnd_y + Offset_CB(1); jcell_z = 2*indx_rnd_z + Offset_CB(2)
+        Indx_Rnd = blockIdx%x - 1
         indx_thread = threadIdx%x - 1
-
-        if (jcell_x < Nl0 .and. jcell_y < Nl1 .and. jcell_z < Nl2) then
-            Indx_Cell = mod(jcell_x+Nl0, Nl0) + mod(jcell_y+Nl1, Nl1)*Nl0 + mod(jcell_z+Nl2, Nl2)*Nl0*Nl1
-            Indx_Rnd = mod(indx_rnd_x+Nl02, Nl02) + mod(indx_rnd_y+Nl12, Nl12)*Nl02 + mod(indx_rnd_z+Nl22, Nl22)*Nl02*Nl12
+        if (Indx_Rnd < Nsubset_Cell) then
+          Indx_Cell = checkerboard_cell(Indx_Rnd, Nl_Cell(0), Offset_CB(0), Offset_CB(1))
             Nat_Cell_ijk = Nat_Cell(Indx_Cell)
             DE = 0.0_wp; ntrasa = 0; nrota = 0
             call syncthreads()
@@ -2287,7 +2239,7 @@ attributes(device) subroutine evaluate_cell_interactions( &
                                 itras = 1
                                 Dmove_x = Dx_old + (curand_uniform(RND_state(Indx_Rnd))-0.5_wp)*hmax
                                 Dmove_y = Dy_old + (curand_uniform(RND_state(Indx_Rnd))-0.5_wp)*hmax
-                                Dmove_z = Dz_old + (curand_uniform(RND_state(Indx_Rnd))-0.5_wp)*hmax
+                                Dmove_z = Dz_old
                                 Qmove_0 = Q0_old; Qmove_1 = Q1_old; Qmove_2 = Q2_old; Qmove_3 = Q3_old
                             else
                                 itras = 0; Dmove_x = Dx_old; Dmove_y = Dy_old; Dmove_z = Dz_old
@@ -2301,7 +2253,7 @@ attributes(device) subroutine evaluate_cell_interactions( &
                             itras = 1
                             Dmove_x = Dx_old + (curand_uniform(RND_state(Indx_Rnd))-0.5_wp)*hmax
                             Dmove_y = Dy_old + (curand_uniform(RND_state(Indx_Rnd))-0.5_wp)*hmax
-                            Dmove_z = Dz_old + (curand_uniform(RND_state(Indx_Rnd))-0.5_wp)*hmax
+                            Dmove_z = Dz_old
                             Qmove_0 = Q0_old; Qmove_1 = Q1_old; Qmove_2 = Q2_old; Qmove_3 = Q3_old
                         endif
                     end if
@@ -2309,7 +2261,7 @@ attributes(device) subroutine evaluate_cell_interactions( &
                     entot_old(indx_thread) = 0.0_wp; entot_new(indx_thread) = 0.0_wp; overlap_aux(indx_thread) = 0
                     call syncthreads()
 
-                    if (abs(Dmove_x) < 0.5_wp*W_RU(0) .and. abs(Dmove_y) < 0.5_wp*W_RU(1) .and. abs(Dmove_z) < 0.5_wp*W_RU(2)) then
+                    if (abs(Dmove_x) < 0.5_wp*W_RU(0) .and. abs(Dmove_y) < 0.5_wp*W_RU(1)) then
                         if (indx_thread == 0) then
                             ener_old = 0.0d0; ener_new = 0.0d0; overlap  = 0
                             do j=0, Nat_Cell_ijk-1
@@ -2338,9 +2290,9 @@ attributes(device) subroutine evaluate_cell_interactions( &
                             entot_old(indx_thread) = ener_old; entot_new(indx_thread) = ener_new; overlap_aux(indx_thread) = overlap
                         else
                             ICELL = indx_thread - 1; ener_old = 0.0d0; ener_new = 0.0d0; overlap  = 0
-                            if (ICELL < 26) then
-                                Indx_Cell2 = Indx_Cell*26 + ICELL; Indx_Cell2 = Map_Cell(Indx_Cell2); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
-                                Indx_Cell3 = Indx_Cell*26*3 + ICELL*3
+                            if (ICELL < nnb_cell) then
+                                Indx_Cell2 = Indx_Cell*nnb_cell + ICELL; Indx_Cell2 = Map_Cell(Indx_Cell2); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
+                                Indx_Cell3 = Indx_Cell*nnb_cell*3 + ICELL*3
                                 dx_neigh = DR_Cell(Indx_Cell3); dy_neigh = DR_Cell(Indx_Cell3+1); dz_neigh = DR_Cell(Indx_Cell3+2)
                                 if (Nat_Cell_neigh > 0) then
                                     indx_neigh_aux2 = Indx_Cell2 * Nat_Cell_Max * 7; indx_neigh_auxp = Indx_Cell2 * Nat_Cell_Max * 2
@@ -2375,10 +2327,10 @@ attributes(device) subroutine evaluate_cell_interactions( &
 
                         if (indx_thread == 0) then
                             overlap = 0
-                            do i=0,26; if (overlap_aux(i) == 1) overlap = 1; end do
+                            do i=0,nnb_cell; if (overlap_aux(i) == 1) overlap = 1; end do
                             if (overlap == 0) then
                                 ener_old = 0.0_wp; ener_new = 0.0_wp
-                                do i=0,26; ener_old = ener_old + entot_old(i); ener_new = ener_new + entot_new(i); end do
+                                do i=0,nnb_cell; ener_old = ener_old + entot_old(i); ener_new = ener_new + entot_new(i); end do
                                 de1 = ener_new - ener_old; prob = exp(-beta*de1)
                                 rnd = curand_uniform(RND_state(Indx_Rnd))
                                 if (rnd < prob) then
@@ -2418,25 +2370,25 @@ attributes(device) subroutine evaluate_cell_interactions( &
         integer, value :: nstates
         integer, device, intent(inout) :: overlap_error(0:Ntot_Cell-1)
         integer, device, intent(in) :: Npatches(0:Ntypes-1), Ntor_angle(0:Ntypes*Npatches_max-1)
-        integer, device, intent(in) :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1), Map_Cell(0:Ntot_Cell*26-1)
-        integer, device, intent(in) :: Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1), Offset_CB(0:Ndim-1)
+        integer, device, intent(in) :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1), Map_Cell(0:Ntot_Cell*nnb_cell-1)
+        integer, device, intent(in) :: Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1), Offset_CB(0:ndim_phys-1)
         integer, device, intent(inout) :: Ntras_ac(0:Ntot_Cell-1), Nrot_ac(0:Ntot_Cell-1)
         integer, value :: bool_tor, Ndim, Nmove, Nat_Cell_Max, Ntot_Cell, Nsubset_Cell, Npatches_max, Ntor_max, Ntypes
         real(wp), device, intent(in) :: patch(0:Ntypes*Npatches_max*Ndim-1), ref_tor(0:Ntypes*Npatches_max*Ndim-1)
         real(wp), device, intent(in) :: sigma_jon(0:Ntypes*Npatches_max-1), sigma_LJ(0:Ntypes*Ntypes-1), epsilon_LJ(0:Ntypes*Ntypes-1)
         real(wp), device, intent(in) :: rangeP(0:Ntypes*Ntypes-1), VL0(0:Ntypes*Ntypes-1), XOP(0:Ntypes*Ntypes-1)
         real(wp), device, intent(in) :: tor_angle(0:Ntypes*Npatches_max*Ntor_max-1), Vpot_Matrix(0:Ntypes*Npatches_max*Ntypes*Npatches_max-1)
-        real(wp), device, intent(in) :: h(0:Ndim*Ndim-1), DR_Cell(0:Ntot_Cell*26*3-1)
+        real(wp), device, intent(in) :: h(0:Ndim*Ndim-1), DR_Cell(0:Ntot_Cell*nnb_cell*3-1)
         real(dkind), device, intent(in) :: W_RU(0:Ndim-1)
         real(wp), value :: sigma_tor, beta, hmax, omax
         real(wp), device, intent(inout) :: Sphere_Cell(0:Ntot_Cell*Nat_Cell_Max*(Ndim+4)-1)
         real(dkind), device, intent(out) :: Delta_energy(0:Ntot_Cell-1)
 
         ! Pruned local variables mapping to thread/block
-        integer :: Nl0, Nl1, Nl2, Nl02, Nl12, Nl22, Indx_Rnd, indx_atm_aux, indx_atm_aux2
+        integer ::  Indx_Rnd, indx_atm_aux, indx_atm_aux2
         integer :: j, l, s, overlap, imol, ICELL, indx_test, jmol, ntrasa, nrota
         integer :: Indx_Cell2, Indx_Cell3, Nat_Cell_neigh, indx_neigh_aux2, itras, indx_neigh_auxp, imol2, jmol2, itypej
-        integer :: i, indx_thread, indx_rnd_x, indx_rnd_y, indx_rnd_z, jcell_x, jcell_y, jcell_z
+        integer :: i, indx_thread
         integer :: is_overlap, is_fatal_overlap
         
         integer, shared :: Indx_Cell, Nat_Cell_ijk, itypei, Npatchesi
@@ -2450,16 +2402,10 @@ attributes(device) subroutine evaluate_cell_interactions( &
         integer, shared :: overlap_aux(0:NTHREAD-1)
 
         a = 1000.0_wp; pi = acos(-1.0_wp); dospi = 2.0_wp*pi
-        indx_rnd = blockIdx%x - 1; Nl0 = Nl_Cell(0); Nl1 = Nl_Cell(1); Nl2 = Nl_Cell(2); Nl02 = Nl0/2; Nl12 = Nl1/2; Nl22 = Nl2/2
-        indx_rnd_z = indx_rnd/(Nl02*Nl12); indx_rnd_y = (indx_rnd - Nl02*Nl12*indx_rnd_z)/Nl02
-        if (indx_rnd_y == 0 .and. indx_rnd_z == 0) then; indx_rnd_x = indx_rnd; else; indx_rnd_x = mod(indx_rnd, indx_rnd_y*Nl02 + indx_rnd_z*Nl02*Nl12); end if
-        ! Apply checkerboard offset
-        jcell_x = 2*indx_rnd_x + Offset_CB(0); jcell_y = 2*indx_rnd_y + Offset_CB(1); jcell_z = 2*indx_rnd_z + Offset_CB(2)
+        Indx_Rnd = blockIdx%x - 1
         indx_thread = threadIdx%x - 1
-
-        if (jcell_x < Nl0 .and. jcell_y < Nl1 .and. jcell_z < Nl2) then
-            Indx_Cell = mod(jcell_x+Nl0, Nl0) + mod(jcell_y+Nl1, Nl1)*Nl0 + mod(jcell_z+Nl2, Nl2)*Nl0*Nl1
-            Indx_Rnd = mod(indx_rnd_x+Nl02, Nl02) + mod(indx_rnd_y+Nl12, Nl12)*Nl02 + mod(indx_rnd_z+Nl22, Nl22)*Nl02*Nl12
+        if (Indx_Rnd < Nsubset_Cell) then
+          Indx_Cell = checkerboard_cell(Indx_Rnd, Nl_Cell(0), Offset_CB(0), Offset_CB(1))
             Nat_Cell_ijk = Nat_Cell(Indx_Cell)
             DE = 0.0_wp; ntrasa = 0; nrota = 0
             call syncthreads()
@@ -2485,7 +2431,7 @@ attributes(device) subroutine evaluate_cell_interactions( &
                                 itras = 1
                                 Dmove_x = Dx_old + (curand_uniform(RND_state(Indx_Rnd))-0.5_wp)*hmax
                                 Dmove_y = Dy_old + (curand_uniform(RND_state(Indx_Rnd))-0.5_wp)*hmax
-                                Dmove_z = Dz_old + (curand_uniform(RND_state(Indx_Rnd))-0.5_wp)*hmax
+                                Dmove_z = Dz_old
                                 Qmove_0 = Q0_old; Qmove_1 = Q1_old; Qmove_2 = Q2_old; Qmove_3 = Q3_old
                             else
                                 itras = 0; Dmove_x = Dx_old; Dmove_y = Dy_old; Dmove_z = Dz_old
@@ -2499,7 +2445,7 @@ attributes(device) subroutine evaluate_cell_interactions( &
                             itras = 1
                             Dmove_x = Dx_old + (curand_uniform(RND_state(Indx_Rnd))-0.5_wp)*hmax
                             Dmove_y = Dy_old + (curand_uniform(RND_state(Indx_Rnd))-0.5_wp)*hmax
-                            Dmove_z = Dz_old + (curand_uniform(RND_state(Indx_Rnd))-0.5_wp)*hmax
+                            Dmove_z = Dz_old
                             Qmove_0 = Q0_old; Qmove_1 = Q1_old; Qmove_2 = Q2_old; Qmove_3 = Q3_old
                         endif
                     end if
@@ -2508,7 +2454,7 @@ attributes(device) subroutine evaluate_cell_interactions( &
                     call syncthreads()
 
                     ! Check if the particle translated out of bounds bounds
-                    if (abs(Dmove_x) < 0.5_wp*W_RU(0) .and. abs(Dmove_y) < 0.5_wp*W_RU(1) .and. abs(Dmove_z) < 0.5_wp*W_RU(2)) then
+                    if (abs(Dmove_x) < 0.5_wp*W_RU(0) .and. abs(Dmove_y) < 0.5_wp*W_RU(1)) then
                       ! Thread 0 evaluates self-interactions
     if (indx_thread == 0) then
         call evaluate_cell_interactions( &
@@ -2526,14 +2472,14 @@ attributes(device) subroutine evaluate_cell_interactions( &
         if (is_fatal_overlap == 1) then; overlap_error(Indx_Cell) = 1; return; end if
         entot_old(indx_thread) = ener_old; entot_new(indx_thread) = ener_new; overlap_aux(indx_thread) = overlap
     else
-        ! Threads 1-26 evaluate interactions with the 26 neighboring cells concurrently
+        ! Other participating threads evaluate neighboring cells concurrently
         ICELL = indx_thread - 1
         ener_old = 0.0d0; ener_new = 0.0d0; overlap = 0
         
-        if (ICELL < 26) then
-            Indx_Cell2 = Indx_Cell*26 + ICELL; Indx_Cell2 = Map_Cell(Indx_Cell2)
+        if (ICELL < nnb_cell) then
+            Indx_Cell2 = Indx_Cell*nnb_cell + ICELL; Indx_Cell2 = Map_Cell(Indx_Cell2)
             Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
-            Indx_Cell3 = Indx_Cell*26*3 + ICELL*3
+            Indx_Cell3 = Indx_Cell*nnb_cell*3 + ICELL*3
             dx_neigh = DR_Cell(Indx_Cell3); dy_neigh = DR_Cell(Indx_Cell3+1); dz_neigh = DR_Cell(Indx_Cell3+2)
             
             if (Nat_Cell_neigh > 0) then
@@ -2562,10 +2508,10 @@ attributes(device) subroutine evaluate_cell_interactions( &
                         ! Collect threaded energies back at thread 0 and apply Metropolis acceptance criterion
                         if (indx_thread == 0) then
                             overlap = 0
-                            do i=0,26; if (overlap_aux(i) == 1) overlap = 1; end do
+                            do i=0,nnb_cell; if (overlap_aux(i) == 1) overlap = 1; end do
                             if (overlap == 0) then
                                 ener_old = 0.0_wp; ener_new = 0.0_wp
-                                do i=0,26; ener_old = ener_old + entot_old(i); ener_new = ener_new + entot_new(i); end do
+                                do i=0,nnb_cell; ener_old = ener_old + entot_old(i); ener_new = ener_new + entot_new(i); end do
                                 de1 = ener_new - ener_old; prob = exp(-beta*de1)
                                 ! Metropolis logic
                                 if (curand_uniform(RND_state(Indx_Rnd)) < prob) then
@@ -2603,25 +2549,24 @@ attributes(device) subroutine evaluate_cell_interactions( &
     integer, value :: nstates
     integer, device, intent(inout) :: overlap_error(0:Ntot_Cell-1)
     integer, device, intent(in) :: Npatches(0:Ntypes-1), Ntor_angle(0:Ntypes*Npatches_max-1)
-    integer, device, intent(in) :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1), Map_Cell(0:Ntot_Cell*26-1)
-    integer, device, intent(in) :: Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1), Offset_CB(0:Ndim-1)
+    integer, device, intent(in) :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1), Map_Cell(0:Ntot_Cell*nnb_cell-1)
+    integer, device, intent(in) :: Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1), Offset_CB(0:ndim_phys-1)
     integer, device, intent(inout) :: Ntras_ac(0:Ntot_Cell-1), Nrot_ac(0:Ntot_Cell-1)
     integer, value :: bool_tor, Ndim, Nmove, Nat_Cell_Max, Ntot_Cell, Nsubset_Cell, Npatches_max, Ntor_max, Ntypes
     real(wp), device, intent(in) :: patch(0:Ntypes*Npatches_max*Ndim-1), ref_tor(0:Ntypes*Npatches_max*Ndim-1)
     real(wp), device, intent(in) :: sigma_jon(0:Ntypes*Npatches_max-1), sigma_LJ(0:Ntypes*Ntypes-1), epsilon_LJ(0:Ntypes*Ntypes-1)
     real(wp), device, intent(in) :: rangeP(0:Ntypes*Ntypes-1), VL0(0:Ntypes*Ntypes-1), XOP(0:Ntypes*Ntypes-1)
     real(wp), device, intent(in) :: tor_angle(0:Ntypes*Npatches_max*Ntor_max-1), Vpot_Matrix(0:Ntypes*Npatches_max*Ntypes*Npatches_max-1)
-    real(wp), device, intent(in) :: h(0:Ndim*Ndim-1), DR_Cell(0:Ntot_Cell*26*3-1)
+    real(wp), device, intent(in) :: h(0:Ndim*Ndim-1), DR_Cell(0:Ntot_Cell*nnb_cell*3-1)
     real(dkind), device, intent(in) :: W_RU(0:Ndim-1)
     real(wp), value :: sigma_tor, beta, hmax, omax
     real(wp), device, intent(inout) :: Sphere_Cell(0:Ntot_Cell*Nat_Cell_Max*(Ndim+4)-1)
     real(dkind), device, intent(out) :: Delta_energy(0:Ntot_Cell-1)
 
-    integer :: Nl0, Nl1, Nl2, Nl02, Nl12, Nl22, Indx_Rnd, indx_atm_aux, indx_atm_aux2
+    integer ::  Indx_Rnd, indx_atm_aux, indx_atm_aux2
     integer :: j, l, s, overlap, imol, imol2, ICELL, indx_test, jmol, jmol2, ntrasa
     integer :: Indx_Cell2, Indx_Cell3, Nat_Cell_neigh, indx_neigh_aux2, indx_neigh_auxp, itypej
-    integer :: Indxk, i, indx_thread, indx_rnd_x, indx_rnd_y, indx_rnd_z
-    integer :: jcell_x, jcell_y, jcell_z
+    integer :: Indxk, i, indx_thread
     integer, shared :: Indx_Cell, Nat_Cell_ijk, itypei
     real(wp) :: DX, DY, DZ, DXn, DYn, DZn, distn, dist, RSQ, RSQn, H11, H12, H13, H21, H22, H23, H31, H32, H33
     real(wp) :: dx_neigh, dy_neigh, dz_neigh, XJ, YJ, ZJ, prob
@@ -2631,15 +2576,10 @@ attributes(device) subroutine evaluate_cell_interactions( &
     real(wp), shared :: Dx_old, Dy_old, Dz_old, Dmove_x, Dmove_y, Dmove_z, entot_new(0:NTHREAD-1), entot_old(0:NTHREAD-1)
     integer, shared :: overlap_aux(0:NTHREAD-1)
 
-    indx_rnd = blockIdx%x - 1; Nl0 = Nl_Cell(0); Nl1 = Nl_Cell(1); Nl2 = Nl_Cell(2); Nl02 = Nl0/2; Nl12 = Nl1/2; Nl22 = Nl2/2
-    indx_rnd_z = indx_rnd/(Nl02*Nl12); indx_rnd_y = (indx_rnd - Nl02*Nl12*indx_rnd_z)/Nl02
-    if (indx_rnd_y == 0 .and. indx_rnd_z == 0) then; indx_rnd_x = indx_rnd; else; indx_rnd_x = mod(indx_rnd, indx_rnd_y*Nl02 + indx_rnd_z*Nl02*Nl12); end if
-    jcell_x = 2*indx_rnd_x + Offset_CB(0); jcell_y = 2*indx_rnd_y + Offset_CB(1); jcell_z = 2*indx_rnd_z + Offset_CB(2)
+    Indx_Rnd = blockIdx%x - 1
     indx_thread = threadIdx%x - 1
-
-    if (jcell_x < Nl0 .and. jcell_y < Nl1 .and. jcell_z < Nl2) then
-      Indx_Cell = mod(jcell_x+Nl0, Nl0) + mod(jcell_y+Nl1, Nl1)*Nl0 + mod(jcell_z+Nl2, Nl2)*Nl0*Nl1
-      Indx_Rnd = mod(indx_rnd_x+Nl02, Nl02) + mod(indx_rnd_y+Nl12, Nl12)*Nl02 + mod(indx_rnd_z+Nl22, Nl22)*Nl02*Nl12
+    if (Indx_Rnd < Nsubset_Cell) then
+      Indx_Cell = checkerboard_cell(Indx_Rnd, Nl_Cell(0), Offset_CB(0), Offset_CB(1))
       Nat_Cell_ijk = Nat_Cell(Indx_Cell)
       DE = 0.0_wp; ntrasa = 0
       call syncthreads()
@@ -2663,13 +2603,13 @@ attributes(device) subroutine evaluate_cell_interactions( &
             ! Pure LJ: Force translation move exclusively
             Dmove_x = Dx_old + (curand_uniform(RND_state(Indx_Rnd))-0.5_wp)*hmax
             Dmove_y = Dy_old + (curand_uniform(RND_state(Indx_Rnd))-0.5_wp)*hmax
-            Dmove_z = Dz_old + (curand_uniform(RND_state(Indx_Rnd))-0.5_wp)*hmax
+            Dmove_z = Dz_old
           end if
           
           entot_old(indx_thread) = 0.0_wp; entot_new(indx_thread) = 0.0_wp; overlap_aux(indx_thread) = 0
           call syncthreads()
 
-          if (abs(Dmove_x) < 0.5_wp*W_RU(0) .and. abs(Dmove_y) < 0.5_wp*W_RU(1) .and. abs(Dmove_z) < 0.5_wp*W_RU(2)) then
+          if (abs(Dmove_x) < 0.5_wp*W_RU(0) .and. abs(Dmove_y) < 0.5_wp*W_RU(1)) then
             if (indx_thread == 0) then
               ener_old = 0.0d0; ener_new = 0.0d0; overlap  = 0
               do j=0, Nat_Cell_ijk-1
@@ -2712,9 +2652,9 @@ attributes(device) subroutine evaluate_cell_interactions( &
               entot_old(indx_thread) = ener_old; entot_new(indx_thread) = ener_new; overlap_aux(indx_thread) = overlap
             else
               ICELL = indx_thread - 1; ener_old = 0.0d0; ener_new = 0.0d0; overlap  = 0
-              if (ICELL < 26) then
-                Indx_Cell2 = Indx_Cell*26 + ICELL; Indx_Cell2 = Map_Cell(Indx_Cell2); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
-                Indx_Cell3 = Indx_Cell*26*3 + ICELL*3
+              if (ICELL < nnb_cell) then
+                Indx_Cell2 = Indx_Cell*nnb_cell + ICELL; Indx_Cell2 = Map_Cell(Indx_Cell2); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
+                Indx_Cell3 = Indx_Cell*nnb_cell*3 + ICELL*3
                 dx_neigh = DR_Cell(Indx_Cell3); dy_neigh = DR_Cell(Indx_Cell3+1); dz_neigh = DR_Cell(Indx_Cell3+2)
                 
                 if (Nat_Cell_neigh > 0) then
@@ -2767,10 +2707,10 @@ attributes(device) subroutine evaluate_cell_interactions( &
             
             if (indx_thread == 0) then
               overlap = 0
-              do i=0,26; if (overlap_aux(i) == 1) overlap = 1; end do
+              do i=0,nnb_cell; if (overlap_aux(i) == 1) overlap = 1; end do
               if (overlap == 0) then
                 ener_old = 0.0_wp; ener_new = 0.0_wp
-                do i=0,26; ener_old = ener_old + entot_old(i); ener_new = ener_new + entot_new(i); end do
+                do i=0,nnb_cell; ener_old = ener_old + entot_old(i); ener_new = ener_new + entot_new(i); end do
                 de1 = ener_new - ener_old; prob = exp(-beta*de1)
                 
                 if (curand_uniform(RND_state(Indx_Rnd)) < prob) then
@@ -2808,22 +2748,21 @@ attributes(device) subroutine evaluate_cell_interactions( &
     type(curandStateXORWOW), intent(inout) :: RND_state(0:nstates-1)
     integer, value :: nstates
     integer, device, intent(inout) :: overlap_error(0:Ntot_Cell-1)
-    integer, device, intent(in) :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1), Map_Cell(0:Ntot_Cell*26-1)
-    integer, device, intent(in) :: Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1), Offset_CB(0:Ndim-1)
+    integer, device, intent(in) :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1), Map_Cell(0:Ntot_Cell*nnb_cell-1)
+    integer, device, intent(in) :: Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1), Offset_CB(0:ndim_phys-1)
     integer, device, intent(inout) :: Ntras_ac(0:Ntot_Cell-1), Nrot_ac(0:Ntot_Cell-1)
     integer, value :: Ndim, Nmove, Nat_Cell_Max, Ntot_Cell, Nsubset_Cell, Ntypes
     real(wp), device, intent(in) :: sigma_LJ(0:Ntypes*Ntypes-1)
-    real(wp), device, intent(in) :: h(0:Ndim*Ndim-1), DR_Cell(0:Ntot_Cell*26*3-1)
+    real(wp), device, intent(in) :: h(0:Ndim*Ndim-1), DR_Cell(0:Ntot_Cell*nnb_cell*3-1)
     real(dkind), device, intent(in) :: W_RU(0:Ndim-1)
     real(wp), value :: hmax
     real(wp), device, intent(inout) :: Sphere_Cell(0:Ntot_Cell*Nat_Cell_Max*(Ndim+4)-1)
     real(dkind), device, intent(out) :: Delta_energy(0:Ntot_Cell-1)
 
-    integer :: Nl0, Nl1, Nl2, Nl02, Nl12, Nl22, Indx_Rnd, indx_atm_aux, indx_atm_aux2
+    integer ::  Indx_Rnd, indx_atm_aux, indx_atm_aux2
     integer :: j, l, s, overlap, imol, imol2, ICELL, indx_test, jmol, jmol2, ntrasa
     integer :: Indx_Cell2, Indx_Cell3, Nat_Cell_neigh, indx_neigh_aux2, indx_neigh_auxp, itypej
-    integer :: Indxk, i, indx_thread, indx_rnd_x, indx_rnd_y, indx_rnd_z
-    integer :: jcell_x, jcell_y, jcell_z
+    integer :: Indxk, i, indx_thread
     integer, shared :: Indx_Cell, Nat_Cell_ijk, itypei
     real(wp) :: DX, DY, DZ, DXn, DYn, DZn, distn, dist, RSQ, RSQn, H11, H12, H13, H21, H22, H23, H31, H32, H33
     real(wp) :: dx_neigh, dy_neigh, dz_neigh, XJ, YJ, ZJ, sigsq, sigma_HS_aux
@@ -2832,15 +2771,10 @@ attributes(device) subroutine evaluate_cell_interactions( &
     real(wp), shared :: Dx_old, Dy_old, Dz_old, Dmove_x, Dmove_y, Dmove_z
     integer, shared :: overlap_aux(0:NTHREAD-1)
 
-    indx_rnd = blockIdx%x - 1; Nl0 = Nl_Cell(0); Nl1 = Nl_Cell(1); Nl2 = Nl_Cell(2); Nl02 = Nl0/2; Nl12 = Nl1/2; Nl22 = Nl2/2
-    indx_rnd_z = indx_rnd/(Nl02*Nl12); indx_rnd_y = (indx_rnd - Nl02*Nl12*indx_rnd_z)/Nl02
-    if (indx_rnd_y == 0 .and. indx_rnd_z == 0) then; indx_rnd_x = indx_rnd; else; indx_rnd_x = mod(indx_rnd, indx_rnd_y*Nl02 + indx_rnd_z*Nl02*Nl12); end if
-    jcell_x = 2*indx_rnd_x + Offset_CB(0); jcell_y = 2*indx_rnd_y + Offset_CB(1); jcell_z = 2*indx_rnd_z + Offset_CB(2)
+    Indx_Rnd = blockIdx%x - 1
     indx_thread = threadIdx%x - 1
-
-    if (jcell_x < Nl0 .and. jcell_y < Nl1 .and. jcell_z < Nl2) then
-      Indx_Cell = mod(jcell_x+Nl0, Nl0) + mod(jcell_y+Nl1, Nl1)*Nl0 + mod(jcell_z+Nl2, Nl2)*Nl0*Nl1
-      Indx_Rnd = mod(indx_rnd_x+Nl02, Nl02) + mod(indx_rnd_y+Nl12, Nl12)*Nl02 + mod(indx_rnd_z+Nl22, Nl22)*Nl02*Nl12
+    if (Indx_Rnd < Nsubset_Cell) then
+      Indx_Cell = checkerboard_cell(Indx_Rnd, Nl_Cell(0), Offset_CB(0), Offset_CB(1))
       Nat_Cell_ijk = Nat_Cell(Indx_Cell)
       DE = 0.0_wp; ntrasa = 0
       call syncthreads()
@@ -2864,13 +2798,13 @@ attributes(device) subroutine evaluate_cell_interactions( &
             ! Hard sphere: translation move only
             Dmove_x = Dx_old + (curand_uniform(RND_state(Indx_Rnd))-0.5_wp)*hmax
             Dmove_y = Dy_old + (curand_uniform(RND_state(Indx_Rnd))-0.5_wp)*hmax
-            Dmove_z = Dz_old + (curand_uniform(RND_state(Indx_Rnd))-0.5_wp)*hmax
+            Dmove_z = Dz_old
           end if
 
           overlap_aux(indx_thread) = 0
           call syncthreads()
 
-          if (abs(Dmove_x) < 0.5_wp*W_RU(0) .and. abs(Dmove_y) < 0.5_wp*W_RU(1) .and. abs(Dmove_z) < 0.5_wp*W_RU(2)) then
+          if (abs(Dmove_x) < 0.5_wp*W_RU(0) .and. abs(Dmove_y) < 0.5_wp*W_RU(1)) then
             if (indx_thread == 0) then
               overlap = 0
               do j=0, Nat_Cell_ijk-1
@@ -2890,9 +2824,9 @@ attributes(device) subroutine evaluate_cell_interactions( &
               overlap_aux(indx_thread) = overlap
             else
               ICELL = indx_thread - 1; overlap = 0
-              if (ICELL < 26) then
-                Indx_Cell2 = Indx_Cell*26 + ICELL; Indx_Cell2 = Map_Cell(Indx_Cell2); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
-                Indx_Cell3 = Indx_Cell*26*3 + ICELL*3
+              if (ICELL < nnb_cell) then
+                Indx_Cell2 = Indx_Cell*nnb_cell + ICELL; Indx_Cell2 = Map_Cell(Indx_Cell2); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
+                Indx_Cell3 = Indx_Cell*nnb_cell*3 + ICELL*3
                 dx_neigh = DR_Cell(Indx_Cell3); dy_neigh = DR_Cell(Indx_Cell3+1); dz_neigh = DR_Cell(Indx_Cell3+2)
 
                 if (Nat_Cell_neigh > 0) then
@@ -2917,7 +2851,7 @@ attributes(device) subroutine evaluate_cell_interactions( &
 
             if (indx_thread == 0) then
               overlap = 0
-              do i=0,26; if (overlap_aux(i) == 1) overlap = 1; end do
+              do i=0,nnb_cell; if (overlap_aux(i) == 1) overlap = 1; end do
               if (overlap == 0) then
                 Sphere_Cell(imol  ) = Dmove_x; Sphere_Cell(imol+1) = Dmove_y; Sphere_Cell(imol+2) = Dmove_z
                 Sphere_Cell(imol+3) = Qmove_0; Sphere_Cell(imol+4) = Qmove_1; Sphere_Cell(imol+5) = Qmove_2; Sphere_Cell(imol+6) = Qmove_3
@@ -3104,7 +3038,7 @@ attributes(device) subroutine evaluate_cell_interactions( &
   ! In each cell of the active checkerboard subset:
   ! Checks if cell has both Type 0 and Type 1 particles.
   ! If yes, selects one particle of each type and tests swapping their types.
-  ! Uses the 27 threads of the warp (thread 0 for self-cell, 1..26 for neighbor cells)
+  ! Uses thread 0 for the self cell and one thread per neighboring cell
   ! to perform all overlap checks in parallel.
   ! ==============================================================================
   attributes(global) subroutine subsweep_HS_swap(RND_state, nstates, Ndim, Nat_Cell_Max, &
@@ -3113,20 +3047,19 @@ attributes(device) subroutine evaluate_cell_interactions( &
     type(curandStateXORWOW), intent(inout) :: RND_state(0:nstates-1)
     integer, value :: nstates
     integer, device, intent(inout) :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1)
-    integer, device, intent(in) :: Map_Cell(0:Ntot_Cell*26-1)
-    integer, device, intent(in) :: Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1), Offset_CB(0:Ndim-1)
+    integer, device, intent(in) :: Map_Cell(0:Ntot_Cell*nnb_cell-1)
+    integer, device, intent(in) :: Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1), Offset_CB(0:ndim_phys-1)
     integer, device, intent(inout) :: Nswap_att(0:Ntot_Cell-1), Nswap_ac(0:Ntot_Cell-1)
     integer, value :: Ndim, Nat_Cell_Max, Ntot_Cell, Nsubset_Cell, Ntypes
     real(wp), device, intent(in) :: sigma_LJ(0:Ntypes*Ntypes-1)
-    real(wp), device, intent(in) :: h(0:Ndim*Ndim-1), DR_Cell(0:Ntot_Cell*26*3-1)
+    real(wp), device, intent(in) :: h(0:Ndim*Ndim-1), DR_Cell(0:Ntot_Cell*nnb_cell*3-1)
     real(dkind), device, intent(in) :: W_RU(0:Ndim-1)
     real(wp), device, intent(in) :: Sphere_Cell(0:Ntot_Cell*Nat_Cell_Max*(Ndim+4)-1)
 
-    integer :: Nl0, Nl1, Nl2, Nl02, Nl12, Nl22, Indx_Rnd, indx_atm_aux, indx_atm_aux2
+    integer ::  Indx_Rnd, indx_atm_aux, indx_atm_aux2
     integer :: j, l, overlap, ICELL, jmol, jmol2
     integer :: Indx_Cell2, Indx_Cell3, Nat_Cell_neigh, indx_neigh_aux2, indx_neigh_auxp, itypej
-    integer :: Indxk_A, Indxk_B, indx_thread, indx_rnd_x, indx_rnd_y, indx_rnd_z
-    integer :: jcell_x, jcell_y, jcell_z
+    integer :: Indxk_A, Indxk_B, indx_thread
     integer, shared :: Indx_Cell, Nat_Cell_ijk
     integer, shared :: idx_A_local, idx_B_local, can_swap
     integer, shared :: t_A_old, t_A_new, t_B_old, t_B_new
@@ -3140,15 +3073,10 @@ attributes(device) subroutine evaluate_cell_interactions( &
     integer :: count_A, count_B, target_A, target_B, cur_A, cur_B, t, i
     integer :: species_A, species_B
 
-    indx_rnd = blockIdx%x - 1; Nl0 = Nl_Cell(0); Nl1 = Nl_Cell(1); Nl2 = Nl_Cell(2); Nl02 = Nl0/2; Nl12 = Nl1/2; Nl22 = Nl2/2
-    indx_rnd_z = indx_rnd/(Nl02*Nl12); indx_rnd_y = (indx_rnd - Nl02*Nl12*indx_rnd_z)/Nl02
-    if (indx_rnd_y == 0 .and. indx_rnd_z == 0) then; indx_rnd_x = indx_rnd; else; indx_rnd_x = mod(indx_rnd, indx_rnd_y*Nl02 + indx_rnd_z*Nl02*Nl12); end if
-    jcell_x = 2*indx_rnd_x + Offset_CB(0); jcell_y = 2*indx_rnd_y + Offset_CB(1); jcell_z = 2*indx_rnd_z + Offset_CB(2)
+    Indx_Rnd = blockIdx%x - 1
     indx_thread = threadIdx%x - 1
-
-    if (jcell_x < Nl0 .and. jcell_y < Nl1 .and. jcell_z < Nl2) then
-      Indx_Cell = mod(jcell_x+Nl0, Nl0) + mod(jcell_y+Nl1, Nl1)*Nl0 + mod(jcell_z+Nl2, Nl2)*Nl0*Nl1
-      Indx_Rnd = mod(indx_rnd_x+Nl02, Nl02) + mod(indx_rnd_y+Nl12, Nl12)*Nl02 + mod(indx_rnd_z+Nl22, Nl22)*Nl02*Nl12
+    if (Indx_Rnd < Nsubset_Cell) then
+      Indx_Cell = checkerboard_cell(Indx_Rnd, Nl_Cell(0), Offset_CB(0), Offset_CB(1))
       Nat_Cell_ijk = Nat_Cell(Indx_Cell)
       if (indx_thread == 0) can_swap = 0
       call syncthreads()
@@ -3243,13 +3171,13 @@ attributes(device) subroutine evaluate_cell_interactions( &
             end do
             overlap_aux(0) = overlap
           else
-            ! Neighbor cells check (threads 1..26)
+            ! Neighbor cells check (threads 1..nnb_cell)
             ICELL = indx_thread - 1; overlap = 0
-            if (ICELL < 26) then
-              Indx_Cell2 = Indx_Cell*26 + ICELL
+            if (ICELL < nnb_cell) then
+              Indx_Cell2 = Indx_Cell*nnb_cell + ICELL
               Indx_Cell2 = Map_Cell(Indx_Cell2)
               Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
-              Indx_Cell3 = Indx_Cell*26*3 + ICELL*3
+              Indx_Cell3 = Indx_Cell*nnb_cell*3 + ICELL*3
               dx_neigh = DR_Cell(Indx_Cell3); dy_neigh = DR_Cell(Indx_Cell3+1); dz_neigh = DR_Cell(Indx_Cell3+2)
 
               if (Nat_Cell_neigh > 0) then
@@ -3283,7 +3211,7 @@ attributes(device) subroutine evaluate_cell_interactions( &
 
           if (indx_thread == 0) then
             overlap = 0
-            do i = 0, 26
+            do i = 0, nnb_cell
               if (overlap_aux(i) == 1) overlap = 1
             end do
             if (overlap == 0) then
@@ -3309,23 +3237,23 @@ attributes(device) subroutine evaluate_cell_interactions( &
     type(curandStateXORWOW), intent(inout) :: RND_state(0:nstates-1)
     integer, value :: nstates
     integer, device, intent(inout) :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1)
-    integer, device, intent(in) :: Map_Cell(0:Ntot_Cell*26-1)
-    integer, device, intent(in) :: Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1), Offset_CB(0:Ndim-1)
+    integer, device, intent(in) :: Map_Cell(0:Ntot_Cell*nnb_cell-1)
+    integer, device, intent(in) :: Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1), Offset_CB(0:ndim_phys-1)
     integer, device, intent(inout) :: Nswap_att(0:Ntot_Cell-1), Nswap_ac(0:Ntot_Cell-1)
     integer, value :: Ndim, Nat_Cell_Max, Ntot_Cell, Nsubset_Cell, Ntypes
     real(wp), device, intent(in) :: sigma_LJ(0:Ntypes*Ntypes-1)
-    real(wp), device, intent(in) :: h(0:Ndim*Ndim-1), DR_Cell(0:Ntot_Cell*26*3-1)
+    real(wp), device, intent(in) :: h(0:Ndim*Ndim-1), DR_Cell(0:Ntot_Cell*nnb_cell*3-1)
     real(dkind), device, intent(in) :: W_RU(0:Ndim-1)
     real(wp), device, intent(in) :: Sphere_Cell(0:Ntot_Cell*Nat_Cell_Max*(Ndim+4)-1)
 
-    integer :: Nl0, Nl1, Nl2, Nl02, Nl12, Nl22, Indx_Rnd
+    integer ::  Indx_Rnd
     integer :: indx_atm_aux_1, indx_atm_aux2_1, indx_atm_aux_2, indx_atm_aux2_2
     integer :: j, l, overlap, ICELL, jmol, jmol2
     integer :: Indx_Cell2_1, Indx_Cell3_1, Nat_Cell_neigh_1
     integer :: Indx_Cell2_2, Indx_Cell3_2, Nat_Cell_neigh_2
     integer :: indx_neigh_aux2, indx_neigh_auxp, itypej
-    integer :: Indxk_A, Indxk_B, indx_thread, indx_rnd_x, indx_rnd_y, indx_rnd_z
-    integer :: jcell_x1, jcell_y1, jcell_z1, jcell_x2, jcell_y2, jcell_z2
+    integer :: Indxk_A, Indxk_B, indx_thread
+    integer ::  partner_rank
     integer, shared :: Indx_Cell_1, Indx_Cell_2, Nat_Cell_1, Nat_Cell_2
     integer, shared :: idx_A_local, idx_B_local, can_swap
     integer, shared :: t_A_old, t_A_new, t_B_old, t_B_new
@@ -3340,23 +3268,13 @@ attributes(device) subroutine evaluate_cell_interactions( &
     integer :: count_A1, count_B1, count_A2, count_B2, target_A, target_B, cur_A, cur_B, t, i
     integer :: species_A, species_B
 
-    indx_rnd = blockIdx%x - 1; Nl0 = Nl_Cell(0); Nl1 = Nl_Cell(1); Nl2 = Nl_Cell(2); Nl02 = Nl0/2; Nl12 = Nl1/2; Nl22 = Nl2/2
-    indx_rnd_z = indx_rnd/(Nl02*Nl12); indx_rnd_y = (indx_rnd - Nl02*Nl12*indx_rnd_z)/Nl02
-    if (indx_rnd_y == 0 .and. indx_rnd_z == 0) then; indx_rnd_x = indx_rnd; else; indx_rnd_x = mod(indx_rnd, indx_rnd_y*Nl02 + indx_rnd_z*Nl02*Nl12); end if
-    jcell_x1 = 2*indx_rnd_x + Offset_CB(0); jcell_y1 = 2*indx_rnd_y + Offset_CB(1); jcell_z1 = 2*indx_rnd_z + Offset_CB(2)
-    jcell_x2 = mod(jcell_x1 + Nl02, Nl0); jcell_y2 = mod(jcell_y1 + Nl12, Nl1); jcell_z2 = mod(jcell_z1 + Nl22, Nl2)
+    Indx_Rnd = blockIdx%x - 1
     indx_thread = threadIdx%x - 1
-
-    if (jcell_x1 < Nl0 .and. jcell_y1 < Nl1 .and. jcell_z1 < Nl2) then
-      Indx_Cell_1 = mod(jcell_x1+Nl0, Nl0) + mod(jcell_y1+Nl1, Nl1)*Nl0 + mod(jcell_z1+Nl2, Nl2)*Nl0*Nl1
-      Indx_Cell_2 = mod(jcell_x2+Nl0, Nl0) + mod(jcell_y2+Nl1, Nl1)*Nl0 + mod(jcell_z2+Nl2, Nl2)*Nl0*Nl1
-      if (Indx_Cell_1 == Indx_Cell_2) return
-      if (mod(jcell_x2 - Offset_CB(0), 2) == 0 .and. &
-          mod(jcell_y2 - Offset_CB(1), 2) == 0 .and. &
-          mod(jcell_z2 - Offset_CB(2), 2) == 0) then
-        if (Indx_Cell_1 > Indx_Cell_2) return
-      end if
-      Indx_Rnd = mod(indx_rnd_x+Nl02, Nl02) + mod(indx_rnd_y+Nl12, Nl12)*Nl02 + mod(indx_rnd_z+Nl22, Nl22)*Nl02*Nl12
+    if (Indx_Rnd < Nsubset_Cell) then
+      partner_rank = swap_partner_rank(Indx_Rnd, Nl_Cell(0)/2, Nl_Cell(1)/2)
+      if (Indx_Rnd >= partner_rank) return
+      Indx_Cell_1 = checkerboard_cell(Indx_Rnd, Nl_Cell(0), Offset_CB(0), Offset_CB(1))
+      Indx_Cell_2 = checkerboard_cell(partner_rank, Nl_Cell(0), Offset_CB(0), Offset_CB(1))
       Nat_Cell_1 = Nat_Cell(Indx_Cell_1)
       Nat_Cell_2 = Nat_Cell(Indx_Cell_2)
       if (indx_thread == 0) can_swap = 0
@@ -3512,10 +3430,10 @@ attributes(device) subroutine evaluate_cell_interactions( &
           else
             ! Neighbor cells check
             ICELL = indx_thread - 1; overlap = 0
-            if (ICELL < 26) then
+            if (ICELL < nnb_cell) then
               ! Check Cell 1 neighbor
-              Indx_Cell2_1 = Indx_Cell_1*26 + ICELL; Indx_Cell2_1 = Map_Cell(Indx_Cell2_1); Nat_Cell_neigh_1 = Nat_Cell(Indx_Cell2_1)
-              Indx_Cell3_1 = Indx_Cell_1*26*3 + ICELL*3
+              Indx_Cell2_1 = Indx_Cell_1*nnb_cell + ICELL; Indx_Cell2_1 = Map_Cell(Indx_Cell2_1); Nat_Cell_neigh_1 = Nat_Cell(Indx_Cell2_1)
+              Indx_Cell3_1 = Indx_Cell_1*nnb_cell*3 + ICELL*3
               dx_neigh = DR_Cell(Indx_Cell3_1); dy_neigh = DR_Cell(Indx_Cell3_1+1); dz_neigh = DR_Cell(Indx_Cell3_1+2)
               if (Nat_Cell_neigh_1 > 0) then
                 indx_neigh_aux2 = Indx_Cell2_1 * Nat_Cell_Max * 7; indx_neigh_auxp = Indx_Cell2_1 * Nat_Cell_Max * 2
@@ -3531,8 +3449,8 @@ attributes(device) subroutine evaluate_cell_interactions( &
               end if
 
               ! Check Cell 2 neighbor
-              Indx_Cell2_2 = Indx_Cell_2*26 + ICELL; Indx_Cell2_2 = Map_Cell(Indx_Cell2_2); Nat_Cell_neigh_2 = Nat_Cell(Indx_Cell2_2)
-              Indx_Cell3_2 = Indx_Cell_2*26*3 + ICELL*3
+              Indx_Cell2_2 = Indx_Cell_2*nnb_cell + ICELL; Indx_Cell2_2 = Map_Cell(Indx_Cell2_2); Nat_Cell_neigh_2 = Nat_Cell(Indx_Cell2_2)
+              Indx_Cell3_2 = Indx_Cell_2*nnb_cell*3 + ICELL*3
               dx_neigh = DR_Cell(Indx_Cell3_2); dy_neigh = DR_Cell(Indx_Cell3_2+1); dz_neigh = DR_Cell(Indx_Cell3_2+2)
               if (Nat_Cell_neigh_2 > 0) then
                 indx_neigh_aux2 = Indx_Cell2_2 * Nat_Cell_Max * 7; indx_neigh_auxp = Indx_Cell2_2 * Nat_Cell_Max * 2
@@ -3554,7 +3472,7 @@ attributes(device) subroutine evaluate_cell_interactions( &
 
           if (indx_thread == 0) then
             overlap = 0
-            do i = 0, 26
+            do i = 0, nnb_cell
               if (overlap_aux(i) == 1) overlap = 1
             end do
             if (overlap == 0) then
@@ -3582,22 +3500,22 @@ attributes(device) subroutine evaluate_cell_interactions( &
     type(curandStateXORWOW), intent(inout) :: RND_state(0:nstates-1)
     integer, value :: nstates
     integer, device, intent(inout) :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1)
-    integer, device, intent(in) :: Map_Cell(0:Ntot_Cell*26-1)
-    integer, device, intent(in) :: Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1), Offset_CB(0:Ndim-1)
+    integer, device, intent(in) :: Map_Cell(0:Ntot_Cell*nnb_cell-1)
+    integer, device, intent(in) :: Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1), Offset_CB(0:ndim_phys-1)
     integer, device, intent(inout) :: Nswap_att(0:Ntot_Cell-1), Nswap_ac(0:Ntot_Cell-1)
     integer, value :: Ndim, Nat_Cell_Max, Ntot_Cell, Nsubset_Cell, Ntypes
     real(wp), device, intent(in) :: sigma_LJ(0:Ntypes*Ntypes-1), epsilon_LJ(0:Ntypes*Ntypes-1)
     real(wp), device, intent(in) :: rangeP(0:Ntypes*Ntypes-1), VL0(0:Ntypes*Ntypes-1)
-    real(wp), device, intent(in) :: h(0:Ndim*Ndim-1), DR_Cell(0:Ntot_Cell*26*3-1)
+    real(wp), device, intent(in) :: h(0:Ndim*Ndim-1), DR_Cell(0:Ntot_Cell*nnb_cell*3-1)
     real(dkind), device, intent(in) :: W_RU(0:Ndim-1)
     real(wp), value :: beta
     real(wp), device, intent(in) :: Sphere_Cell(0:Ntot_Cell*Nat_Cell_Max*(Ndim+4)-1)
     real(dkind), device, intent(inout) :: Delta_energy(0:Ntot_Cell-1)
 
-    integer :: Nl0, Nl1, Nl2, Nl02, Nl12, Nl22, Indx_Rnd, indx_atm_aux, indx_atm_aux2
+    integer ::  Indx_Rnd, indx_atm_aux, indx_atm_aux2
     integer :: j, l, ICELL, jmol, jmol2, is_ov
     integer :: Indx_Cell2, Indx_Cell3, Nat_Cell_neigh, indx_neigh_aux2, indx_neigh_auxp, itypej
-    integer :: indx_thread, indx_rnd_x, indx_rnd_y, indx_rnd_z, jcell_x, jcell_y, jcell_z, i
+    integer :: indx_thread, i
     integer, shared :: Indx_Cell, Nat_Cell_ijk
     integer, shared :: idx_A_local, idx_B_local, can_swap
     integer, shared :: t_A_old, t_A_new, t_B_old, t_B_new
@@ -3612,15 +3530,10 @@ attributes(device) subroutine evaluate_cell_interactions( &
     integer :: count_A, count_B, target_A, target_B, cur_A, cur_B, t, ov
     integer :: species_A, species_B
 
-    indx_rnd = blockIdx%x - 1; Nl0 = Nl_Cell(0); Nl1 = Nl_Cell(1); Nl2 = Nl_Cell(2); Nl02 = Nl0/2; Nl12 = Nl1/2; Nl22 = Nl2/2
-    indx_rnd_z = indx_rnd/(Nl02*Nl12); indx_rnd_y = (indx_rnd - Nl02*Nl12*indx_rnd_z)/Nl02
-    if (indx_rnd_y == 0 .and. indx_rnd_z == 0) then; indx_rnd_x = indx_rnd; else; indx_rnd_x = mod(indx_rnd, indx_rnd_y*Nl02 + indx_rnd_z*Nl02*Nl12); end if
-    jcell_x = 2*indx_rnd_x + Offset_CB(0); jcell_y = 2*indx_rnd_y + Offset_CB(1); jcell_z = 2*indx_rnd_z + Offset_CB(2)
+    Indx_Rnd = blockIdx%x - 1
     indx_thread = threadIdx%x - 1
-
-    if (jcell_x < Nl0 .and. jcell_y < Nl1 .and. jcell_z < Nl2) then
-      Indx_Cell = mod(jcell_x+Nl0, Nl0) + mod(jcell_y+Nl1, Nl1)*Nl0 + mod(jcell_z+Nl2, Nl2)*Nl0*Nl1
-      Indx_Rnd = mod(indx_rnd_x+Nl02, Nl02) + mod(indx_rnd_y+Nl12, Nl12)*Nl02 + mod(indx_rnd_z+Nl22, Nl22)*Nl02*Nl12
+    if (Indx_Rnd < Nsubset_Cell) then
+      Indx_Cell = checkerboard_cell(Indx_Rnd, Nl_Cell(0), Offset_CB(0), Offset_CB(1))
       Nat_Cell_ijk = Nat_Cell(Indx_Cell)
       if (indx_thread == 0) can_swap = 0
       call syncthreads()
@@ -3733,10 +3646,10 @@ attributes(device) subroutine evaluate_cell_interactions( &
             entot_old(0) = e_old; entot_new(0) = e_new; overlap_aux(0) = ov
           else
             ICELL = indx_thread - 1
-            if (ICELL < 26) then
+            if (ICELL < nnb_cell) then
               e_old = 0.0_wp; e_new = 0.0_wp; ov = 0
-              Indx_Cell2 = Indx_Cell*26 + ICELL; Indx_Cell2 = Map_Cell(Indx_Cell2); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
-              Indx_Cell3 = Indx_Cell*26*3 + ICELL*3
+              Indx_Cell2 = Indx_Cell*nnb_cell + ICELL; Indx_Cell2 = Map_Cell(Indx_Cell2); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
+              Indx_Cell3 = Indx_Cell*nnb_cell*3 + ICELL*3
               dx_neigh = DR_Cell(Indx_Cell3); dy_neigh = DR_Cell(Indx_Cell3+1); dz_neigh = DR_Cell(Indx_Cell3+2)
 
               if (Nat_Cell_neigh > 0) then
@@ -3770,7 +3683,7 @@ attributes(device) subroutine evaluate_cell_interactions( &
 
           if (indx_thread == 0) then
             ov = 0; e_old = 0.0_wp; e_new = 0.0_wp
-            do i = 0, 26
+            do i = 0, nnb_cell
               if (overlap_aux(i) == 1) ov = 1
               e_old = e_old + entot_old(i)
               e_new = e_new + entot_new(i)
@@ -3802,26 +3715,26 @@ attributes(device) subroutine evaluate_cell_interactions( &
     type(curandStateXORWOW), intent(inout) :: RND_state(0:nstates-1)
     integer, value :: nstates
     integer, device, intent(inout) :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1)
-    integer, device, intent(in) :: Map_Cell(0:Ntot_Cell*26-1)
-    integer, device, intent(in) :: Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1), Offset_CB(0:Ndim-1)
+    integer, device, intent(in) :: Map_Cell(0:Ntot_Cell*nnb_cell-1)
+    integer, device, intent(in) :: Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1), Offset_CB(0:ndim_phys-1)
     integer, device, intent(inout) :: Nswap_att(0:Ntot_Cell-1), Nswap_ac(0:Ntot_Cell-1)
     integer, value :: Ndim, Nat_Cell_Max, Ntot_Cell, Nsubset_Cell, Ntypes
     real(wp), device, intent(in) :: sigma_LJ(0:Ntypes*Ntypes-1), epsilon_LJ(0:Ntypes*Ntypes-1)
     real(wp), device, intent(in) :: rangeP(0:Ntypes*Ntypes-1), VL0(0:Ntypes*Ntypes-1)
-    real(wp), device, intent(in) :: h(0:Ndim*Ndim-1), DR_Cell(0:Ntot_Cell*26*3-1)
+    real(wp), device, intent(in) :: h(0:Ndim*Ndim-1), DR_Cell(0:Ntot_Cell*nnb_cell*3-1)
     real(dkind), device, intent(in) :: W_RU(0:Ndim-1)
     real(wp), value :: beta
     real(wp), device, intent(in) :: Sphere_Cell(0:Ntot_Cell*Nat_Cell_Max*(Ndim+4)-1)
     real(dkind), device, intent(inout) :: Delta_energy(0:Ntot_Cell-1)
 
-    integer :: Nl0, Nl1, Nl2, Nl02, Nl12, Nl22, Indx_Rnd
+    integer ::  Indx_Rnd
     integer :: indx_atm_aux_1, indx_atm_aux2_1, indx_atm_aux_2, indx_atm_aux2_2
     integer :: j, l, ICELL, jmol, jmol2, is_ov
     integer :: Indx_Cell2_1, Indx_Cell3_1, Nat_Cell_neigh_1
     integer :: Indx_Cell2_2, Indx_Cell3_2, Nat_Cell_neigh_2
     integer :: indx_neigh_aux2, indx_neigh_auxp, itypej
-    integer :: indx_thread, indx_rnd_x, indx_rnd_y, indx_rnd_z
-    integer :: jcell_x1, jcell_y1, jcell_z1, jcell_x2, jcell_y2, jcell_z2, i
+    integer :: indx_thread
+    integer ::  i, partner_rank
     integer, shared :: Indx_Cell_1, Indx_Cell_2, Nat_Cell_1, Nat_Cell_2
     integer, shared :: idx_A_local, idx_B_local, can_swap
     integer, shared :: t_A_old, t_A_new, t_B_old, t_B_new
@@ -3837,23 +3750,13 @@ attributes(device) subroutine evaluate_cell_interactions( &
     integer :: count_A1, count_B1, count_A2, count_B2, target_A, target_B, cur_A, cur_B, t, ov
     integer :: species_A, species_B
 
-    indx_rnd = blockIdx%x - 1; Nl0 = Nl_Cell(0); Nl1 = Nl_Cell(1); Nl2 = Nl_Cell(2); Nl02 = Nl0/2; Nl12 = Nl1/2; Nl22 = Nl2/2
-    indx_rnd_z = indx_rnd/(Nl02*Nl12); indx_rnd_y = (indx_rnd - Nl02*Nl12*indx_rnd_z)/Nl02
-    if (indx_rnd_y == 0 .and. indx_rnd_z == 0) then; indx_rnd_x = indx_rnd; else; indx_rnd_x = mod(indx_rnd, indx_rnd_y*Nl02 + indx_rnd_z*Nl02*Nl12); end if
-    jcell_x1 = 2*indx_rnd_x + Offset_CB(0); jcell_y1 = 2*indx_rnd_y + Offset_CB(1); jcell_z1 = 2*indx_rnd_z + Offset_CB(2)
-    jcell_x2 = mod(jcell_x1 + Nl02, Nl0); jcell_y2 = mod(jcell_y1 + Nl12, Nl1); jcell_z2 = mod(jcell_z1 + Nl22, Nl2)
+    Indx_Rnd = blockIdx%x - 1
     indx_thread = threadIdx%x - 1
-
-    if (jcell_x1 < Nl0 .and. jcell_y1 < Nl1 .and. jcell_z1 < Nl2) then
-      Indx_Cell_1 = mod(jcell_x1+Nl0, Nl0) + mod(jcell_y1+Nl1, Nl1)*Nl0 + mod(jcell_z1+Nl2, Nl2)*Nl0*Nl1
-      Indx_Cell_2 = mod(jcell_x2+Nl0, Nl0) + mod(jcell_y2+Nl1, Nl1)*Nl0 + mod(jcell_z2+Nl2, Nl2)*Nl0*Nl1
-      if (Indx_Cell_1 == Indx_Cell_2) return
-      if (mod(jcell_x2 - Offset_CB(0), 2) == 0 .and. &
-          mod(jcell_y2 - Offset_CB(1), 2) == 0 .and. &
-          mod(jcell_z2 - Offset_CB(2), 2) == 0) then
-        if (Indx_Cell_1 > Indx_Cell_2) return
-      end if
-      Indx_Rnd = mod(indx_rnd_x+Nl02, Nl02) + mod(indx_rnd_y+Nl12, Nl12)*Nl02 + mod(indx_rnd_z+Nl22, Nl22)*Nl02*Nl12
+    if (Indx_Rnd < Nsubset_Cell) then
+      partner_rank = swap_partner_rank(Indx_Rnd, Nl_Cell(0)/2, Nl_Cell(1)/2)
+      if (Indx_Rnd >= partner_rank) return
+      Indx_Cell_1 = checkerboard_cell(Indx_Rnd, Nl_Cell(0), Offset_CB(0), Offset_CB(1))
+      Indx_Cell_2 = checkerboard_cell(partner_rank, Nl_Cell(0), Offset_CB(0), Offset_CB(1))
       Nat_Cell_1 = Nat_Cell(Indx_Cell_1)
       Nat_Cell_2 = Nat_Cell(Indx_Cell_2)
       if (indx_thread == 0) can_swap = 0
@@ -4014,11 +3917,11 @@ attributes(device) subroutine evaluate_cell_interactions( &
             entot_old(0) = e_old; entot_new(0) = e_new; overlap_aux(0) = ov
           else
             ICELL = indx_thread - 1
-            if (ICELL < 26) then
+            if (ICELL < nnb_cell) then
               e_old = 0.0_wp; e_new = 0.0_wp; ov = 0
               ! Cell 1 neighbor
-              Indx_Cell2_1 = Indx_Cell_1*26 + ICELL; Indx_Cell2_1 = Map_Cell(Indx_Cell2_1); Nat_Cell_neigh_1 = Nat_Cell(Indx_Cell2_1)
-              Indx_Cell3_1 = Indx_Cell_1*26*3 + ICELL*3
+              Indx_Cell2_1 = Indx_Cell_1*nnb_cell + ICELL; Indx_Cell2_1 = Map_Cell(Indx_Cell2_1); Nat_Cell_neigh_1 = Nat_Cell(Indx_Cell2_1)
+              Indx_Cell3_1 = Indx_Cell_1*nnb_cell*3 + ICELL*3
               dx_neigh = DR_Cell(Indx_Cell3_1); dy_neigh = DR_Cell(Indx_Cell3_1+1); dz_neigh = DR_Cell(Indx_Cell3_1+2)
               if (Nat_Cell_neigh_1 > 0) then
                 indx_neigh_aux2 = Indx_Cell2_1 * Nat_Cell_Max * 7; indx_neigh_auxp = Indx_Cell2_1 * Nat_Cell_Max * 2
@@ -4037,8 +3940,8 @@ attributes(device) subroutine evaluate_cell_interactions( &
               end if
 
               ! Cell 2 neighbor
-              Indx_Cell2_2 = Indx_Cell_2*26 + ICELL; Indx_Cell2_2 = Map_Cell(Indx_Cell2_2); Nat_Cell_neigh_2 = Nat_Cell(Indx_Cell2_2)
-              Indx_Cell3_2 = Indx_Cell_2*26*3 + ICELL*3
+              Indx_Cell2_2 = Indx_Cell_2*nnb_cell + ICELL; Indx_Cell2_2 = Map_Cell(Indx_Cell2_2); Nat_Cell_neigh_2 = Nat_Cell(Indx_Cell2_2)
+              Indx_Cell3_2 = Indx_Cell_2*nnb_cell*3 + ICELL*3
               dx_neigh = DR_Cell(Indx_Cell3_2); dy_neigh = DR_Cell(Indx_Cell3_2+1); dz_neigh = DR_Cell(Indx_Cell3_2+2)
               if (Nat_Cell_neigh_2 > 0) then
                 indx_neigh_aux2 = Indx_Cell2_2 * Nat_Cell_Max * 7; indx_neigh_auxp = Indx_Cell2_2 * Nat_Cell_Max * 2
@@ -4062,7 +3965,7 @@ attributes(device) subroutine evaluate_cell_interactions( &
 
           if (indx_thread == 0) then
             ov = 0; e_old = 0.0_wp; e_new = 0.0_wp
-            do i = 0, 26
+            do i = 0, nnb_cell
               if (overlap_aux(i) == 1) ov = 1
               e_old = e_old + entot_old(i)
               e_new = e_new + entot_new(i)
@@ -4101,24 +4004,24 @@ attributes(device) subroutine evaluate_cell_interactions( &
     type(curandStateXORWOW), intent(inout) :: RND_state(0:nstates-1)
     integer, value :: nstates, bool_tor, Ndim, Nat_Cell_Max, Ntot_Cell, Nsubset_Cell, Npatches_max, Ntor_max, Ntypes
     integer, device, intent(inout) :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1)
-    integer, device, intent(in) :: Map_Cell(0:Ntot_Cell*26-1)
-    integer, device, intent(in) :: Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1), Offset_CB(0:Ndim-1)
+    integer, device, intent(in) :: Map_Cell(0:Ntot_Cell*nnb_cell-1)
+    integer, device, intent(in) :: Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1), Offset_CB(0:ndim_phys-1)
     integer, device, intent(inout) :: Nswap_att(0:Ntot_Cell-1), Nswap_ac(0:Ntot_Cell-1)
     integer, device, intent(in) :: Npatches(0:Ntypes-1), Ntor_angle(0:Ntypes*Npatches_max-1)
     real(wp), device, intent(in) :: patch(0:Ntypes*Npatches_max*Ndim-1), ref_tor(0:Ntypes*Npatches_max*Ndim-1)
     real(wp), device, intent(in) :: sigma_jon(0:Ntypes*Npatches_max-1), sigma_LJ(0:Ntypes*Ntypes-1), epsilon_LJ(0:Ntypes*Ntypes-1)
     real(wp), device, intent(in) :: rangeP(0:Ntypes*Ntypes-1), VL0(0:Ntypes*Ntypes-1), XOP(0:Ntypes*Ntypes-1)
     real(wp), device, intent(in) :: tor_angle(0:Ntypes*Npatches_max*Ntor_max-1), Vpot_Matrix(0:Ntypes*Npatches_max*Ntypes*Npatches_max-1)
-    real(wp), device, intent(in) :: h(0:Ndim*Ndim-1), DR_Cell(0:Ntot_Cell*26*3-1)
+    real(wp), device, intent(in) :: h(0:Ndim*Ndim-1), DR_Cell(0:Ntot_Cell*nnb_cell*3-1)
     real(dkind), device, intent(in) :: W_RU(0:Ndim-1)
     real(wp), value :: sigma_tor, beta
     real(wp), device, intent(in) :: Sphere_Cell(0:Ntot_Cell*Nat_Cell_Max*(Ndim+4)-1)
     real(dkind), device, intent(inout) :: Delta_energy(0:Ntot_Cell-1)
 
-    integer :: Nl0, Nl1, Nl2, Nl02, Nl12, Nl22, Indx_Rnd, indx_atm_aux, indx_atm_aux2
+    integer ::  Indx_Rnd, indx_atm_aux, indx_atm_aux2
     integer :: j, l, ICELL, jmol, jmol2, is_ov
     integer :: Indx_Cell2, Indx_Cell3, Nat_Cell_neigh, indx_neigh_aux2, indx_neigh_auxp, itypej
-    integer :: indx_thread, indx_rnd_x, indx_rnd_y, indx_rnd_z, jcell_x, jcell_y, jcell_z, i
+    integer :: indx_thread, i
     integer, shared :: Indx_Cell, Nat_Cell_ijk
     integer, shared :: idx_A_local, idx_B_local, can_swap
     integer, shared :: t_A_old, t_A_new, t_B_old, t_B_new
@@ -4137,15 +4040,10 @@ attributes(device) subroutine evaluate_cell_interactions( &
     integer :: species_A, species_B
 
     a = 1000.0_wp; pi = acos(-1.0_wp); dospi = 2.0_wp*pi
-    indx_rnd = blockIdx%x - 1; Nl0 = Nl_Cell(0); Nl1 = Nl_Cell(1); Nl2 = Nl_Cell(2); Nl02 = Nl0/2; Nl12 = Nl1/2; Nl22 = Nl2/2
-    indx_rnd_z = indx_rnd/(Nl02*Nl12); indx_rnd_y = (indx_rnd - Nl02*Nl12*indx_rnd_z)/Nl02
-    if (indx_rnd_y == 0 .and. indx_rnd_z == 0) then; indx_rnd_x = indx_rnd; else; indx_rnd_x = mod(indx_rnd, indx_rnd_y*Nl02 + indx_rnd_z*Nl02*Nl12); end if
-    jcell_x = 2*indx_rnd_x + Offset_CB(0); jcell_y = 2*indx_rnd_y + Offset_CB(1); jcell_z = 2*indx_rnd_z + Offset_CB(2)
+    Indx_Rnd = blockIdx%x - 1
     indx_thread = threadIdx%x - 1
-
-    if (jcell_x < Nl0 .and. jcell_y < Nl1 .and. jcell_z < Nl2) then
-      Indx_Cell = mod(jcell_x+Nl0, Nl0) + mod(jcell_y+Nl1, Nl1)*Nl0 + mod(jcell_z+Nl2, Nl2)*Nl0*Nl1
-      Indx_Rnd = mod(indx_rnd_x+Nl02, Nl02) + mod(indx_rnd_y+Nl12, Nl12)*Nl02 + mod(indx_rnd_z+Nl22, Nl22)*Nl02*Nl12
+    if (Indx_Rnd < Nsubset_Cell) then
+      Indx_Cell = checkerboard_cell(Indx_Rnd, Nl_Cell(0), Offset_CB(0), Offset_CB(1))
       Nat_Cell_ijk = Nat_Cell(Indx_Cell)
       if (indx_thread == 0) can_swap = 0
       call syncthreads()
@@ -4288,10 +4186,10 @@ attributes(device) subroutine evaluate_cell_interactions( &
             entot_old(0) = e_old; entot_new(0) = e_new; overlap_aux(0) = ov
           else
             ICELL = indx_thread - 1
-            if (ICELL < 26) then
+            if (ICELL < nnb_cell) then
               e_old = 0.0_wp; e_new = 0.0_wp; ov = 0
-              Indx_Cell2 = Indx_Cell*26 + ICELL; Indx_Cell2 = Map_Cell(Indx_Cell2); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
-              Indx_Cell3 = Indx_Cell*26*3 + ICELL*3
+              Indx_Cell2 = Indx_Cell*nnb_cell + ICELL; Indx_Cell2 = Map_Cell(Indx_Cell2); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
+              Indx_Cell3 = Indx_Cell*nnb_cell*3 + ICELL*3
               dx_neigh = DR_Cell(Indx_Cell3); dy_neigh = DR_Cell(Indx_Cell3+1); dz_neigh = DR_Cell(Indx_Cell3+2)
 
               if (Nat_Cell_neigh > 0) then
@@ -4339,7 +4237,7 @@ attributes(device) subroutine evaluate_cell_interactions( &
 
           if (indx_thread == 0) then
             ov = 0; e_old = 0.0_wp; e_new = 0.0_wp
-            do i = 0, 26
+            do i = 0, nnb_cell
               if (overlap_aux(i) == 1) ov = 1
               e_old = e_old + entot_old(i)
               e_new = e_new + entot_new(i)
@@ -4375,28 +4273,28 @@ attributes(device) subroutine evaluate_cell_interactions( &
     type(curandStateXORWOW), intent(inout) :: RND_state(0:nstates-1)
     integer, value :: nstates, bool_tor, Ndim, Nat_Cell_Max, Ntot_Cell, Nsubset_Cell, Npatches_max, Ntor_max, Ntypes
     integer, device, intent(inout) :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1)
-    integer, device, intent(in) :: Map_Cell(0:Ntot_Cell*26-1)
-    integer, device, intent(in) :: Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1), Offset_CB(0:Ndim-1)
+    integer, device, intent(in) :: Map_Cell(0:Ntot_Cell*nnb_cell-1)
+    integer, device, intent(in) :: Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1), Offset_CB(0:ndim_phys-1)
     integer, device, intent(inout) :: Nswap_att(0:Ntot_Cell-1), Nswap_ac(0:Ntot_Cell-1)
     integer, device, intent(in) :: Npatches(0:Ntypes-1), Ntor_angle(0:Ntypes*Npatches_max-1)
     real(wp), device, intent(in) :: patch(0:Ntypes*Npatches_max*Ndim-1), ref_tor(0:Ntypes*Npatches_max*Ndim-1)
     real(wp), device, intent(in) :: sigma_jon(0:Ntypes*Npatches_max-1), sigma_LJ(0:Ntypes*Ntypes-1), epsilon_LJ(0:Ntypes*Ntypes-1)
     real(wp), device, intent(in) :: rangeP(0:Ntypes*Ntypes-1), VL0(0:Ntypes*Ntypes-1), XOP(0:Ntypes*Ntypes-1)
     real(wp), device, intent(in) :: tor_angle(0:Ntypes*Npatches_max*Ntor_max-1), Vpot_Matrix(0:Ntypes*Npatches_max*Ntypes*Npatches_max-1)
-    real(wp), device, intent(in) :: h(0:Ndim*Ndim-1), DR_Cell(0:Ntot_Cell*26*3-1)
+    real(wp), device, intent(in) :: h(0:Ndim*Ndim-1), DR_Cell(0:Ntot_Cell*nnb_cell*3-1)
     real(dkind), device, intent(in) :: W_RU(0:Ndim-1)
     real(wp), value :: sigma_tor, beta
     real(wp), device, intent(in) :: Sphere_Cell(0:Ntot_Cell*Nat_Cell_Max*(Ndim+4)-1)
     real(dkind), device, intent(inout) :: Delta_energy(0:Ntot_Cell-1)
 
-    integer :: Nl0, Nl1, Nl2, Nl02, Nl12, Nl22, Indx_Rnd
+    integer ::  Indx_Rnd
     integer :: indx_atm_aux_1, indx_atm_aux2_1, indx_atm_aux_2, indx_atm_aux2_2
     integer :: j, l, ICELL, jmol, jmol2, is_ov
     integer :: Indx_Cell2_1, Indx_Cell3_1, Nat_Cell_neigh_1
     integer :: Indx_Cell2_2, Indx_Cell3_2, Nat_Cell_neigh_2
     integer :: indx_neigh_aux2, indx_neigh_auxp, itypej
-    integer :: indx_thread, indx_rnd_x, indx_rnd_y, indx_rnd_z
-    integer :: jcell_x1, jcell_y1, jcell_z1, jcell_x2, jcell_y2, jcell_z2, i
+    integer :: indx_thread
+    integer ::  i, partner_rank
     integer, shared :: Indx_Cell_1, Indx_Cell_2, Nat_Cell_1, Nat_Cell_2
     integer, shared :: idx_A_local, idx_B_local, can_swap
     integer, shared :: t_A_old, t_A_new, t_B_old, t_B_new
@@ -4416,23 +4314,13 @@ attributes(device) subroutine evaluate_cell_interactions( &
     integer :: species_A, species_B
 
     a = 1000.0_wp; pi = acos(-1.0_wp); dospi = 2.0_wp*pi
-    indx_rnd = blockIdx%x - 1; Nl0 = Nl_Cell(0); Nl1 = Nl_Cell(1); Nl2 = Nl_Cell(2); Nl02 = Nl0/2; Nl12 = Nl1/2; Nl22 = Nl2/2
-    indx_rnd_z = indx_rnd/(Nl02*Nl12); indx_rnd_y = (indx_rnd - Nl02*Nl12*indx_rnd_z)/Nl02
-    if (indx_rnd_y == 0 .and. indx_rnd_z == 0) then; indx_rnd_x = indx_rnd; else; indx_rnd_x = mod(indx_rnd, indx_rnd_y*Nl02 + indx_rnd_z*Nl02*Nl12); end if
-    jcell_x1 = 2*indx_rnd_x + Offset_CB(0); jcell_y1 = 2*indx_rnd_y + Offset_CB(1); jcell_z1 = 2*indx_rnd_z + Offset_CB(2)
-    jcell_x2 = mod(jcell_x1 + Nl02, Nl0); jcell_y2 = mod(jcell_y1 + Nl12, Nl1); jcell_z2 = mod(jcell_z1 + Nl22, Nl2)
+    Indx_Rnd = blockIdx%x - 1
     indx_thread = threadIdx%x - 1
-
-    if (jcell_x1 < Nl0 .and. jcell_y1 < Nl1 .and. jcell_z1 < Nl2) then
-      Indx_Cell_1 = mod(jcell_x1+Nl0, Nl0) + mod(jcell_y1+Nl1, Nl1)*Nl0 + mod(jcell_z1+Nl2, Nl2)*Nl0*Nl1
-      Indx_Cell_2 = mod(jcell_x2+Nl0, Nl0) + mod(jcell_y2+Nl1, Nl1)*Nl0 + mod(jcell_z2+Nl2, Nl2)*Nl0*Nl1
-      if (Indx_Cell_1 == Indx_Cell_2) return
-      if (mod(jcell_x2 - Offset_CB(0), 2) == 0 .and. &
-          mod(jcell_y2 - Offset_CB(1), 2) == 0 .and. &
-          mod(jcell_z2 - Offset_CB(2), 2) == 0) then
-        if (Indx_Cell_1 > Indx_Cell_2) return
-      end if
-      Indx_Rnd = mod(indx_rnd_x+Nl02, Nl02) + mod(indx_rnd_y+Nl12, Nl12)*Nl02 + mod(indx_rnd_z+Nl22, Nl22)*Nl02*Nl12
+    if (Indx_Rnd < Nsubset_Cell) then
+      partner_rank = swap_partner_rank(Indx_Rnd, Nl_Cell(0)/2, Nl_Cell(1)/2)
+      if (Indx_Rnd >= partner_rank) return
+      Indx_Cell_1 = checkerboard_cell(Indx_Rnd, Nl_Cell(0), Offset_CB(0), Offset_CB(1))
+      Indx_Cell_2 = checkerboard_cell(partner_rank, Nl_Cell(0), Offset_CB(0), Offset_CB(1))
       Nat_Cell_1 = Nat_Cell(Indx_Cell_1)
       Nat_Cell_2 = Nat_Cell(Indx_Cell_2)
       if (indx_thread == 0) can_swap = 0
@@ -4629,11 +4517,11 @@ attributes(device) subroutine evaluate_cell_interactions( &
             entot_old(0) = e_old; entot_new(0) = e_new; overlap_aux(0) = ov
           else
             ICELL = indx_thread - 1
-            if (ICELL < 26) then
+            if (ICELL < nnb_cell) then
               e_old = 0.0_wp; e_new = 0.0_wp; ov = 0
               ! Cell 1 neighbor
-              Indx_Cell2_1 = Indx_Cell_1*26 + ICELL; Indx_Cell2_1 = Map_Cell(Indx_Cell2_1); Nat_Cell_neigh_1 = Nat_Cell(Indx_Cell2_1)
-              Indx_Cell3_1 = Indx_Cell_1*26*3 + ICELL*3
+              Indx_Cell2_1 = Indx_Cell_1*nnb_cell + ICELL; Indx_Cell2_1 = Map_Cell(Indx_Cell2_1); Nat_Cell_neigh_1 = Nat_Cell(Indx_Cell2_1)
+              Indx_Cell3_1 = Indx_Cell_1*nnb_cell*3 + ICELL*3
               dx_neigh = DR_Cell(Indx_Cell3_1); dy_neigh = DR_Cell(Indx_Cell3_1+1); dz_neigh = DR_Cell(Indx_Cell3_1+2)
               if (Nat_Cell_neigh_1 > 0) then
                 indx_neigh_aux2 = Indx_Cell2_1 * Nat_Cell_Max * 7; indx_neigh_auxp = Indx_Cell2_1 * Nat_Cell_Max * 2
@@ -4660,8 +4548,8 @@ attributes(device) subroutine evaluate_cell_interactions( &
               end if
 
               ! Cell 2 neighbor
-              Indx_Cell2_2 = Indx_Cell_2*26 + ICELL; Indx_Cell2_2 = Map_Cell(Indx_Cell2_2); Nat_Cell_neigh_2 = Nat_Cell(Indx_Cell2_2)
-              Indx_Cell3_2 = Indx_Cell_2*26*3 + ICELL*3
+              Indx_Cell2_2 = Indx_Cell_2*nnb_cell + ICELL; Indx_Cell2_2 = Map_Cell(Indx_Cell2_2); Nat_Cell_neigh_2 = Nat_Cell(Indx_Cell2_2)
+              Indx_Cell3_2 = Indx_Cell_2*nnb_cell*3 + ICELL*3
               dx_neigh = DR_Cell(Indx_Cell3_2); dy_neigh = DR_Cell(Indx_Cell3_2+1); dz_neigh = DR_Cell(Indx_Cell3_2+2)
               if (Nat_Cell_neigh_2 > 0) then
                 indx_neigh_aux2 = Indx_Cell2_2 * Nat_Cell_Max * 7; indx_neigh_auxp = Indx_Cell2_2 * Nat_Cell_Max * 2
@@ -4693,7 +4581,7 @@ attributes(device) subroutine evaluate_cell_interactions( &
 
           if (indx_thread == 0) then
             ov = 0; e_old = 0.0_wp; e_new = 0.0_wp
-            do i = 0, 26
+            do i = 0, nnb_cell
               if (overlap_aux(i) == 1) ov = 1
               e_old = e_old + entot_old(i)
               e_new = e_new + entot_new(i)
@@ -4731,24 +4619,24 @@ attributes(device) subroutine evaluate_cell_interactions( &
     type(curandStateXORWOW), intent(inout) :: RND_state(0:nstates-1)
     integer, value :: nstates, Ndim, Nat_Cell_Max, Ntot_Cell, Nsubset_Cell, Npatches_max, Ntypes
     integer, device, intent(inout) :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1)
-    integer, device, intent(in) :: Map_Cell(0:Ntot_Cell*26-1)
-    integer, device, intent(in) :: Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1), Offset_CB(0:Ndim-1)
+    integer, device, intent(in) :: Map_Cell(0:Ntot_Cell*nnb_cell-1)
+    integer, device, intent(in) :: Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1), Offset_CB(0:ndim_phys-1)
     integer, device, intent(inout) :: Nswap_att(0:Ntot_Cell-1), Nswap_ac(0:Ntot_Cell-1)
     integer, device, intent(in) :: Npatches(0:Ntypes-1)
     real(wp), device, intent(in) :: patch(0:Ntypes*Npatches_max*Ndim-1)
     real(wp), device, intent(in) :: sigma_LJ(0:Ntypes*Ntypes-1), epsilon_LJ(0:Ntypes*Ntypes-1)
     real(wp), device, intent(in) :: rangeP(0:Ntypes*Ntypes-1), VL0(0:Ntypes*Ntypes-1)
     real(wp), device, intent(in) :: Vpot_Matrix(0:Ntypes*Npatches_max*Ntypes*Npatches_max-1)
-    real(wp), device, intent(in) :: h(0:Ndim*Ndim-1), DR_Cell(0:Ntot_Cell*26*3-1)
+    real(wp), device, intent(in) :: h(0:Ndim*Ndim-1), DR_Cell(0:Ntot_Cell*nnb_cell*3-1)
     real(dkind), device, intent(in) :: W_RU(0:Ndim-1)
     real(wp), value :: sigp_factor, Rcp_factor, Rc_factor, beta
     real(wp), device, intent(in) :: Sphere_Cell(0:Ntot_Cell*Nat_Cell_Max*(Ndim+4)-1)
     real(dkind), device, intent(inout) :: Delta_energy(0:Ntot_Cell-1)
 
-    integer :: Nl0, Nl1, Nl2, Nl02, Nl12, Nl22, Indx_Rnd, indx_atm_aux, indx_atm_aux2
+    integer ::  Indx_Rnd, indx_atm_aux, indx_atm_aux2
     integer :: j, l, ICELL, jmol, jmol2, is_ov
     integer :: Indx_Cell2, Indx_Cell3, Nat_Cell_neigh, indx_neigh_aux2, indx_neigh_auxp, itypej
-    integer :: indx_thread, indx_rnd_x, indx_rnd_y, indx_rnd_z, jcell_x, jcell_y, jcell_z, i
+    integer :: indx_thread, i
     integer, shared :: Indx_Cell, Nat_Cell_ijk
     integer, shared :: idx_A_local, idx_B_local, can_swap
     integer, shared :: t_A_old, t_A_new, t_B_old, t_B_new
@@ -4767,15 +4655,10 @@ attributes(device) subroutine evaluate_cell_interactions( &
     integer :: species_A, species_B
 
     pi = acos(-1.0_wp)
-    indx_rnd = blockIdx%x - 1; Nl0 = Nl_Cell(0); Nl1 = Nl_Cell(1); Nl2 = Nl_Cell(2); Nl02 = Nl0/2; Nl12 = Nl1/2; Nl22 = Nl2/2
-    indx_rnd_z = indx_rnd/(Nl02*Nl12); indx_rnd_y = (indx_rnd - Nl02*Nl12*indx_rnd_z)/Nl02
-    if (indx_rnd_y == 0 .and. indx_rnd_z == 0) then; indx_rnd_x = indx_rnd; else; indx_rnd_x = mod(indx_rnd, indx_rnd_y*Nl02 + indx_rnd_z*Nl02*Nl12); end if
-    jcell_x = 2*indx_rnd_x + Offset_CB(0); jcell_y = 2*indx_rnd_y + Offset_CB(1); jcell_z = 2*indx_rnd_z + Offset_CB(2)
+    Indx_Rnd = blockIdx%x - 1
     indx_thread = threadIdx%x - 1
-
-    if (jcell_x < Nl0 .and. jcell_y < Nl1 .and. jcell_z < Nl2) then
-      Indx_Cell = mod(jcell_x+Nl0, Nl0) + mod(jcell_y+Nl1, Nl1)*Nl0 + mod(jcell_z+Nl2, Nl2)*Nl0*Nl1
-      Indx_Rnd = mod(indx_rnd_x+Nl02, Nl02) + mod(indx_rnd_y+Nl12, Nl12)*Nl02 + mod(indx_rnd_z+Nl22, Nl22)*Nl02*Nl12
+    if (Indx_Rnd < Nsubset_Cell) then
+      Indx_Cell = checkerboard_cell(Indx_Rnd, Nl_Cell(0), Offset_CB(0), Offset_CB(1))
       Nat_Cell_ijk = Nat_Cell(Indx_Cell)
       if (indx_thread == 0) can_swap = 0
       call syncthreads()
@@ -4912,10 +4795,10 @@ attributes(device) subroutine evaluate_cell_interactions( &
             entot_old(0) = e_old; entot_new(0) = e_new; overlap_aux(0) = ov
           else
             ICELL = indx_thread - 1
-            if (ICELL < 26) then
+            if (ICELL < nnb_cell) then
               e_old = 0.0_wp; e_new = 0.0_wp; ov = 0
-              Indx_Cell2 = Indx_Cell*26 + ICELL; Indx_Cell2 = Map_Cell(Indx_Cell2); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
-              Indx_Cell3 = Indx_Cell*26*3 + ICELL*3
+              Indx_Cell2 = Indx_Cell*nnb_cell + ICELL; Indx_Cell2 = Map_Cell(Indx_Cell2); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
+              Indx_Cell3 = Indx_Cell*nnb_cell*3 + ICELL*3
               dx_neigh = DR_Cell(Indx_Cell3); dy_neigh = DR_Cell(Indx_Cell3+1); dz_neigh = DR_Cell(Indx_Cell3+2)
 
               if (Nat_Cell_neigh > 0) then
@@ -4959,7 +4842,7 @@ attributes(device) subroutine evaluate_cell_interactions( &
 
           if (indx_thread == 0) then
             ov = 0; e_old = 0.0_wp; e_new = 0.0_wp
-            do i = 0, 26
+            do i = 0, nnb_cell
               if (overlap_aux(i) == 1) ov = 1
               e_old = e_old + entot_old(i)
               e_new = e_new + entot_new(i)
@@ -4995,28 +4878,28 @@ attributes(device) subroutine evaluate_cell_interactions( &
     type(curandStateXORWOW), intent(inout) :: RND_state(0:nstates-1)
     integer, value :: nstates, Ndim, Nat_Cell_Max, Ntot_Cell, Nsubset_Cell, Npatches_max, Ntypes
     integer, device, intent(inout) :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1)
-    integer, device, intent(in) :: Map_Cell(0:Ntot_Cell*26-1)
-    integer, device, intent(in) :: Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1), Offset_CB(0:Ndim-1)
+    integer, device, intent(in) :: Map_Cell(0:Ntot_Cell*nnb_cell-1)
+    integer, device, intent(in) :: Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1), Offset_CB(0:ndim_phys-1)
     integer, device, intent(inout) :: Nswap_att(0:Ntot_Cell-1), Nswap_ac(0:Ntot_Cell-1)
     integer, device, intent(in) :: Npatches(0:Ntypes-1)
     real(wp), device, intent(in) :: patch(0:Ntypes*Npatches_max*Ndim-1)
     real(wp), device, intent(in) :: sigma_LJ(0:Ntypes*Ntypes-1), epsilon_LJ(0:Ntypes*Ntypes-1)
     real(wp), device, intent(in) :: rangeP(0:Ntypes*Ntypes-1), VL0(0:Ntypes*Ntypes-1)
     real(wp), device, intent(in) :: Vpot_Matrix(0:Ntypes*Npatches_max*Ntypes*Npatches_max-1)
-    real(wp), device, intent(in) :: h(0:Ndim*Ndim-1), DR_Cell(0:Ntot_Cell*26*3-1)
+    real(wp), device, intent(in) :: h(0:Ndim*Ndim-1), DR_Cell(0:Ntot_Cell*nnb_cell*3-1)
     real(dkind), device, intent(in) :: W_RU(0:Ndim-1)
     real(wp), value :: sigp_factor, Rcp_factor, Rc_factor, beta
     real(wp), device, intent(in) :: Sphere_Cell(0:Ntot_Cell*Nat_Cell_Max*(Ndim+4)-1)
     real(dkind), device, intent(inout) :: Delta_energy(0:Ntot_Cell-1)
 
-    integer :: Nl0, Nl1, Nl2, Nl02, Nl12, Nl22, Indx_Rnd
+    integer ::  Indx_Rnd
     integer :: indx_atm_aux_1, indx_atm_aux2_1, indx_atm_aux_2, indx_atm_aux2_2
     integer :: j, l, ICELL, jmol, jmol2, is_ov
     integer :: Indx_Cell2_1, Indx_Cell3_1, Nat_Cell_neigh_1
     integer :: Indx_Cell2_2, Indx_Cell3_2, Nat_Cell_neigh_2
     integer :: indx_neigh_aux2, indx_neigh_auxp, itypej
-    integer :: indx_thread, indx_rnd_x, indx_rnd_y, indx_rnd_z
-    integer :: jcell_x1, jcell_y1, jcell_z1, jcell_x2, jcell_y2, jcell_z2, i
+    integer :: indx_thread
+    integer ::  i, partner_rank
     integer, shared :: Indx_Cell_1, Indx_Cell_2, Nat_Cell_1, Nat_Cell_2
     integer, shared :: idx_A_local, idx_B_local, can_swap
     integer, shared :: t_A_old, t_A_new, t_B_old, t_B_new
@@ -5036,23 +4919,13 @@ attributes(device) subroutine evaluate_cell_interactions( &
     integer :: species_A, species_B
 
     pi = acos(-1.0_wp)
-    indx_rnd = blockIdx%x - 1; Nl0 = Nl_Cell(0); Nl1 = Nl_Cell(1); Nl2 = Nl_Cell(2); Nl02 = Nl0/2; Nl12 = Nl1/2; Nl22 = Nl2/2
-    indx_rnd_z = indx_rnd/(Nl02*Nl12); indx_rnd_y = (indx_rnd - Nl02*Nl12*indx_rnd_z)/Nl02
-    if (indx_rnd_y == 0 .and. indx_rnd_z == 0) then; indx_rnd_x = indx_rnd; else; indx_rnd_x = mod(indx_rnd, indx_rnd_y*Nl02 + indx_rnd_z*Nl02*Nl12); end if
-    jcell_x1 = 2*indx_rnd_x + Offset_CB(0); jcell_y1 = 2*indx_rnd_y + Offset_CB(1); jcell_z1 = 2*indx_rnd_z + Offset_CB(2)
-    jcell_x2 = mod(jcell_x1 + Nl02, Nl0); jcell_y2 = mod(jcell_y1 + Nl12, Nl1); jcell_z2 = mod(jcell_z1 + Nl22, Nl2)
+    Indx_Rnd = blockIdx%x - 1
     indx_thread = threadIdx%x - 1
-
-    if (jcell_x1 < Nl0 .and. jcell_y1 < Nl1 .and. jcell_z1 < Nl2) then
-      Indx_Cell_1 = mod(jcell_x1+Nl0, Nl0) + mod(jcell_y1+Nl1, Nl1)*Nl0 + mod(jcell_z1+Nl2, Nl2)*Nl0*Nl1
-      Indx_Cell_2 = mod(jcell_x2+Nl0, Nl0) + mod(jcell_y2+Nl1, Nl1)*Nl0 + mod(jcell_z2+Nl2, Nl2)*Nl0*Nl1
-      if (Indx_Cell_1 == Indx_Cell_2) return
-      if (mod(jcell_x2 - Offset_CB(0), 2) == 0 .and. &
-          mod(jcell_y2 - Offset_CB(1), 2) == 0 .and. &
-          mod(jcell_z2 - Offset_CB(2), 2) == 0) then
-        if (Indx_Cell_1 > Indx_Cell_2) return
-      end if
-      Indx_Rnd = mod(indx_rnd_x+Nl02, Nl02) + mod(indx_rnd_y+Nl12, Nl12)*Nl02 + mod(indx_rnd_z+Nl22, Nl22)*Nl02*Nl12
+    if (Indx_Rnd < Nsubset_Cell) then
+      partner_rank = swap_partner_rank(Indx_Rnd, Nl_Cell(0)/2, Nl_Cell(1)/2)
+      if (Indx_Rnd >= partner_rank) return
+      Indx_Cell_1 = checkerboard_cell(Indx_Rnd, Nl_Cell(0), Offset_CB(0), Offset_CB(1))
+      Indx_Cell_2 = checkerboard_cell(partner_rank, Nl_Cell(0), Offset_CB(0), Offset_CB(1))
       Nat_Cell_1 = Nat_Cell(Indx_Cell_1)
       Nat_Cell_2 = Nat_Cell(Indx_Cell_2)
       if (indx_thread == 0) can_swap = 0
@@ -5245,11 +5118,11 @@ attributes(device) subroutine evaluate_cell_interactions( &
             entot_old(0) = e_old; entot_new(0) = e_new; overlap_aux(0) = ov
           else
             ICELL = indx_thread - 1
-            if (ICELL < 26) then
+            if (ICELL < nnb_cell) then
               e_old = 0.0_wp; e_new = 0.0_wp; ov = 0
               ! Cell 1 neighbor
-              Indx_Cell2_1 = Indx_Cell_1*26 + ICELL; Indx_Cell2_1 = Map_Cell(Indx_Cell2_1); Nat_Cell_neigh_1 = Nat_Cell(Indx_Cell2_1)
-              Indx_Cell3_1 = Indx_Cell_1*26*3 + ICELL*3
+              Indx_Cell2_1 = Indx_Cell_1*nnb_cell + ICELL; Indx_Cell2_1 = Map_Cell(Indx_Cell2_1); Nat_Cell_neigh_1 = Nat_Cell(Indx_Cell2_1)
+              Indx_Cell3_1 = Indx_Cell_1*nnb_cell*3 + ICELL*3
               dx_neigh = DR_Cell(Indx_Cell3_1); dy_neigh = DR_Cell(Indx_Cell3_1+1); dz_neigh = DR_Cell(Indx_Cell3_1+2)
               if (Nat_Cell_neigh_1 > 0) then
                 indx_neigh_aux2 = Indx_Cell2_1 * Nat_Cell_Max * 7; indx_neigh_auxp = Indx_Cell2_1 * Nat_Cell_Max * 2
@@ -5274,8 +5147,8 @@ attributes(device) subroutine evaluate_cell_interactions( &
               end if
 
               ! Cell 2 neighbor
-              Indx_Cell2_2 = Indx_Cell_2*26 + ICELL; Indx_Cell2_2 = Map_Cell(Indx_Cell2_2); Nat_Cell_neigh_2 = Nat_Cell(Indx_Cell2_2)
-              Indx_Cell3_2 = Indx_Cell_2*26*3 + ICELL*3
+              Indx_Cell2_2 = Indx_Cell_2*nnb_cell + ICELL; Indx_Cell2_2 = Map_Cell(Indx_Cell2_2); Nat_Cell_neigh_2 = Nat_Cell(Indx_Cell2_2)
+              Indx_Cell3_2 = Indx_Cell_2*nnb_cell*3 + ICELL*3
               dx_neigh = DR_Cell(Indx_Cell3_2); dy_neigh = DR_Cell(Indx_Cell3_2+1); dz_neigh = DR_Cell(Indx_Cell3_2+2)
               if (Nat_Cell_neigh_2 > 0) then
                 indx_neigh_aux2 = Indx_Cell2_2 * Nat_Cell_Max * 7; indx_neigh_auxp = Indx_Cell2_2 * Nat_Cell_Max * 2
@@ -5305,7 +5178,7 @@ attributes(device) subroutine evaluate_cell_interactions( &
 
           if (indx_thread == 0) then
             ov = 0; e_old = 0.0_wp; e_new = 0.0_wp
-            do i = 0, 26
+            do i = 0, nnb_cell
               if (overlap_aux(i) == 1) ov = 1
               e_old = e_old + entot_old(i)
               e_new = e_new + entot_new(i)
@@ -5345,129 +5218,51 @@ attributes(device) subroutine evaluate_cell_interactions( &
     integer, device, intent(in) :: Nat_Cell(0:Ntot_Cell-1)
     integer, device, intent(out) :: Nat_Cell_new(0:Ntot_Cell-1)
     real(dkind), device, intent(in) :: W_RU(0:Ndim-1)
-    integer, device, intent(in) :: ivec(0:Ndim-1)
-    real(wp), device, intent(in) :: disp(0:Ndim-1)
+    integer, device, intent(in) :: ivec(0:ndim_phys-1)
+    real(wp), device, intent(in) :: disp(0:ndim_phys-1)
     
-    integer :: Nl0,Nl1,Nl2, Indx_Cell, Nat_Cell_ijk, Indice, i, Indx, Indice2, Nat_Neigh
-    integer :: Neigh_x, Neigh_y, Neigh_z, Indx_Cell2, ICell_Neigh, j, Nat_Cell_ijk_new, jcell_x,jcell_y,jcell_z
-    integer :: Indicep, Indx2, Indice3, ICell_Neigh2
-    real(wp) :: Dx, Dy, Dz, Q0, Q1, Q2, Q3, WR0, WR1, WR2
+    integer :: nx, ny, cell_id, source, axis, pass, slot, count_new
+    integer :: particle_pos, list_pos, new_pos, new_list_pos
+    real(wp) :: xy(2), half_width, shift
+    logical :: stays
 
-    Indx_Cell = (threadIdx%x + (blockIdx%x-1)*blockDim%x) - 1
-    if (Indx_Cell < Ntot_Cell) then
-      Nl0=Nl_Cell(0); Nl1=Nl_Cell(1); Nl2=Nl_Cell(2)
-      jcell_z = Indx_Cell/(Nl0*Nl1)
-      jcell_y = (Indx_Cell - Nl0*Nl1*jcell_z)/Nl0
-      if (jcell_y == 0 .and. jcell_z == 0) then; jcell_x = Indx_Cell; else; jcell_x = mod(Indx_Cell, jcell_y*Nl0 + jcell_z*Nl0*Nl1); end if
-      
-      if (jcell_x < Nl0 .and. jcell_y < Nl1 .and. jcell_z < Nl2) then
-        Indx_Cell = mod(jcell_x+Nl0,Nl0) + mod(jcell_y+Nl1,Nl1)*Nl0 + mod(jcell_z+Nl2,Nl2)*Nl0*Nl1
-        Indice  = Indx_Cell*Nat_Cell_Max*(Ndim+4); Indicep = Indx_Cell*Nat_Cell_Max*2
-        Nat_Cell_ijk = Nat_Cell(Indx_Cell); Nat_Cell_ijk_new = 0
-        WR0=W_RU(0)*0.5_wp; WR1=W_RU(1)*0.5_wp; WR2=W_RU(2)*0.5_wp
-        
-        ! Check existing particles within cell bounds
-        if (Nat_Cell_ijk > 0) then
-          do i=0, Nat_Cell_ijk-1
-            Indx  = Indice  + i*(Ndim+4); Indx2 = Indicep + i*2
-            if ( Indx+6 < Ntot_Cell*Nat_Cell_Max*(Ndim+4) .and. Indx2+1 < Ntot_Cell*Nat_Cell_Max*2 ) then
-              Dx = Sphere_Cell(Indx); Dy = Sphere_Cell(Indx+1); Dz = Sphere_Cell(Indx+2)
-              Q0 = Sphere_Cell(Indx+3); Q1 = Sphere_Cell(Indx+4); Q2 = Sphere_Cell(Indx+5); Q3 = Sphere_Cell(Indx+6)
-              
-              if (ivec(0) /= 0) then
-                Dx = Dx - real(ivec(0),wp)*disp(0)
-                if ( (Dx >= -WR0) .and. (Dx < WR0) ) then
-                  Nat_Cell_ijk_new = Nat_Cell_ijk_new + 1
-                  Indice2 = Indice + (Nat_Cell_ijk_new-1)*(Ndim+4)
-                  Sphere_Cell_new(Indice2) = Dx; Sphere_Cell_new(Indice2+1) = Dy; Sphere_Cell_new(Indice2+2) = Dz
-                  Sphere_Cell_new(Indice2+3) = Q0; Sphere_Cell_new(Indice2+4) = Q1; Sphere_Cell_new(Indice2+5) = Q2; Sphere_Cell_new(Indice2+6) = Q3
-                  Indice3 = Indicep + (Nat_Cell_ijk_new-1)*2
-                  List_Cell_new(Indice3) = List_Cell(Indx2); List_Cell_new(Indice3+1) = List_Cell(Indx2+1)
-                end if
-              end if
-              if (ivec(1) /= 0) then
-                Dy = Dy - real(ivec(1),wp)*disp(1)
-                if ( (Dy >= -WR1) .and. (Dy < WR1) ) then
-                  Nat_Cell_ijk_new = Nat_Cell_ijk_new + 1
-                  Indice2 = Indice + (Nat_Cell_ijk_new-1)*(Ndim+4)
-                  Sphere_Cell_new(Indice2) = Dx; Sphere_Cell_new(Indice2+1) = Dy; Sphere_Cell_new(Indice2+2) = Dz
-                  Sphere_Cell_new(Indice2+3) = Q0; Sphere_Cell_new(Indice2+4) = Q1; Sphere_Cell_new(Indice2+5) = Q2; Sphere_Cell_new(Indice2+6) = Q3
-                  Indice3 = Indicep + (Nat_Cell_ijk_new-1)*2
-                  List_Cell_new(Indice3) = List_Cell(Indx2); List_Cell_new(Indice3+1) = List_Cell(Indx2+1)
-                end if
-              end if
-              if (ivec(2) /= 0) then
-                Dz = Dz - real(ivec(2),wp)*disp(2)
-                if ( (Dz >= -WR2) .and. (Dz < WR2) ) then
-                  Nat_Cell_ijk_new = Nat_Cell_ijk_new + 1
-                  Indice2 = Indice + (Nat_Cell_ijk_new-1)*(Ndim+4)
-                  Sphere_Cell_new(Indice2) = Dx; Sphere_Cell_new(Indice2+1) = Dy; Sphere_Cell_new(Indice2+2) = Dz
-                  Sphere_Cell_new(Indice2+3) = Q0; Sphere_Cell_new(Indice2+4) = Q1; Sphere_Cell_new(Indice2+5) = Q2; Sphere_Cell_new(Indice2+6) = Q3
-                  Indice3 = Indicep + (Nat_Cell_ijk_new-1)*2
-                  List_Cell_new(Indice3) = List_Cell(Indx2); List_Cell_new(Indice3+1) = List_Cell(Indx2+1)
-                end if
-              end if
-            end if
-          end do
+    cell_id = threadIdx%x + (blockIdx%x-1)*blockDim%x - 1
+    if (cell_id >= Ntot_Cell) return
+
+    nx = Nl_Cell(0)
+    ny = Nl_Cell(1)
+    axis = 0
+    if (ivec(1) /= 0) axis = 1
+    half_width = 0.5_wp*W_RU(axis)
+    shift = ivec(axis)*disp(axis)
+    source = cell_id
+    count_new = 0
+
+    ! Gather particles that stay, then particles entering from the upwind cell.
+    do pass = 0, 1
+      do slot = 0, Nat_Cell(source)-1
+        particle_pos = (source*Nat_Cell_Max+slot)*(Ndim+4)
+        xy = Sphere_Cell(particle_pos:particle_pos+1)
+        xy(axis+1) = xy(axis+1)-shift
+        stays = xy(axis+1) >= -half_width .and. xy(axis+1) < half_width
+        if (stays .neqv. (pass == 0)) cycle
+        xy(axis+1) = xy(axis+1) + pass*ivec(axis)*W_RU(axis)
+
+        if (count_new == Nat_Cell_Max) then
+          Nat_Cell_new(cell_id) = count_new+1
+          return
         end if
-        
-        ! Check neighbor particles that might have shifted INTO this cell
-        Neigh_x = jcell_x + ivec(0); Neigh_y = jcell_y + ivec(1); Neigh_z = jcell_z + ivec(2)
-        Indx_Cell2 = mod(Neigh_x+Nl0,Nl0) + mod(Neigh_y+Nl1,Nl1)*Nl0 + mod(Neigh_z+Nl2,Nl2)*Nl0*Nl1
-        ICell_Neigh  = Indx_Cell2*Nat_Cell_Max*(Ndim+4); ICell_Neigh2 = Indx_Cell2*Nat_Cell_Max*2
-        
-        if (Indx_Cell2 <= Ntot_Cell-1) then
-          Nat_Neigh = Nat_Cell(Indx_Cell2)
-        end if
-        if (Nat_Neigh > 0) then
-          do j=0, Nat_Neigh-1
-            Indx  = ICell_Neigh  + j*(Ndim+4); Indx2 = ICell_Neigh2 + j*2
-            if ( Indx+6 <= Ntot_Cell*Nat_Cell_Max*(Ndim+4)-1 ) then
-              Dx = Sphere_Cell(Indx); Dy = Sphere_Cell(Indx+1); Dz = Sphere_Cell(Indx+2)
-              Q0 = Sphere_Cell(Indx+3); Q1 = Sphere_Cell(Indx+4); Q2 = Sphere_Cell(Indx+5); Q3 = Sphere_Cell(Indx+6)
-              
-              if (ivec(0) /= 0) then
-                Dx = Dx - real(ivec(0),wp)*disp(0)
-                if (.not. ( (Dx >= -WR0) .and. (Dx < WR0) )) then
-                  Dx = Dx + real(ivec(0),wp)*W_RU(0); Dy = Dy + real(ivec(1),wp)*W_RU(1); Dz = Dz + real(ivec(2),wp)*W_RU(2)
-                  Nat_Cell_ijk_new = Nat_Cell_ijk_new + 1
-                  Indice2 = Indice + (Nat_Cell_ijk_new-1)*(Ndim+4)
-                  Sphere_Cell_new(Indice2) = Dx; Sphere_Cell_new(Indice2+1) = Dy; Sphere_Cell_new(Indice2+2) = Dz
-                  Sphere_Cell_new(Indice2+3) = Q0; Sphere_Cell_new(Indice2+4) = Q1; Sphere_Cell_new(Indice2+5) = Q2; Sphere_Cell_new(Indice2+6) = Q3
-                  Indice3 = Indicep + (Nat_Cell_ijk_new-1)*2
-                  List_Cell_new(Indice3) = List_Cell(Indx2); List_Cell_new(Indice3+1) = List_Cell(Indx2+1)
-                end if
-              end if
-              if (ivec(1) /= 0) then
-                Dy = Dy - real(ivec(1),wp)*disp(1)
-                if (.not. ( (Dy >= -WR1) .and. (Dy < WR1) )) then
-                  Dx = Dx + real(ivec(0),wp)*W_RU(0); Dy = Dy + real(ivec(1),wp)*W_RU(1); Dz = Dz + real(ivec(2),wp)*W_RU(2)
-                  Nat_Cell_ijk_new = Nat_Cell_ijk_new + 1
-                  Indice2 = Indice + (Nat_Cell_ijk_new-1)*(Ndim+4)
-                  Sphere_Cell_new(Indice2) = Dx; Sphere_Cell_new(Indice2+1) = Dy; Sphere_Cell_new(Indice2+2) = Dz
-                  Sphere_Cell_new(Indice2+3) = Q0; Sphere_Cell_new(Indice2+4) = Q1; Sphere_Cell_new(Indice2+5) = Q2; Sphere_Cell_new(Indice2+6) = Q3
-                  Indice3 = Indicep + (Nat_Cell_ijk_new-1)*2
-                  List_Cell_new(Indice3) = List_Cell(Indx2); List_Cell_new(Indice3+1) = List_Cell(Indx2+1)
-                end if
-              end if
-              if (ivec(2) /= 0) then
-                Dz = Dz - real(ivec(2),wp)*disp(2)
-                if (.not. ( (Dz >= -WR2) .and. (Dz < WR2) )) then
-                  Dx = Dx + real(ivec(0),wp)*W_RU(0); Dy = Dy + real(ivec(1),wp)*W_RU(1); Dz = Dz + real(ivec(2),wp)*W_RU(2)
-                  Nat_Cell_ijk_new = Nat_Cell_ijk_new + 1
-                  Indice2 = Indice + (Nat_Cell_ijk_new-1)*(Ndim+4)
-                  Sphere_Cell_new(Indice2) = Dx; Sphere_Cell_new(Indice2+1) = Dy; Sphere_Cell_new(Indice2+2) = Dz
-                  Sphere_Cell_new(Indice2+3) = Q0; Sphere_Cell_new(Indice2+4) = Q1; Sphere_Cell_new(Indice2+5) = Q2; Sphere_Cell_new(Indice2+6) = Q3
-                  Indice3 = Indicep + (Nat_Cell_ijk_new-1)*2
-                  List_Cell_new(Indice3) = List_Cell(Indx2); List_Cell_new(Indice3+1) = List_Cell(Indx2+1)
-                end if
-              end if
-            end if
-          end do
-        end if
-        if (Indx_Cell <= Ntot_Cell) Nat_Cell_new(Indx_Cell) = Nat_Cell_ijk_new
-      end if
-    end if
+        new_pos = (cell_id*Nat_Cell_Max+count_new)*(Ndim+4)
+        Sphere_Cell_new(new_pos:new_pos+2) = [xy, 0.0_wp]
+        Sphere_Cell_new(new_pos+3:new_pos+6) = Sphere_Cell(particle_pos+3:particle_pos+6)
+        list_pos = (source*Nat_Cell_Max+slot)*2
+        new_list_pos = (cell_id*Nat_Cell_Max+count_new)*2
+        List_Cell_new(new_list_pos:new_list_pos+1) = List_Cell(list_pos:list_pos+1)
+        count_new = count_new+1
+      end do
+      source = Modulo(Mod(cell_id,nx)+ivec(0),nx) + nx*Modulo(cell_id/nx+ivec(1),ny)
+    end do
+    Nat_Cell_new(cell_id) = count_new
   end subroutine shiftGPU
   
  
@@ -5496,10 +5291,10 @@ attributes(device) subroutine evaluate_cell_interactions( &
     real(wp), intent(in) :: h(0:Ndim*Ndim-1)
     real(wp), intent(inout) :: Sphere_Cell(0:Ntot_Cell*Nat_Cell_Max*(Ndim+4)-1)
     integer, intent(in) :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1)
-    integer, intent(in) :: Map_Cell(0:Ntot_Cell*26-1)
+    integer, intent(in) :: Map_Cell(0:Ntot_Cell*nnb_cell-1)
     integer, intent(in) :: Nl_Cell(0:Ndim-1)
     integer, intent(in) :: Nat_Cell(0:Ntot_Cell-1)
-    real(wp), intent(in) :: DR_Cell(0:Ntot_Cell*26*3-1)
+    real(wp), intent(in) :: DR_Cell(0:Ntot_Cell*nnb_cell*3-1)
     real(dkind), intent(out) :: En_tot
     integer :: nblock, i, ierror, Ntot_jobs, init_pass
     integer :: Ndim1, Ndim2, Ndim3
@@ -5540,9 +5335,9 @@ attributes(device) subroutine evaluate_cell_interactions( &
       if (allocated(VL0_dev))         deallocate(VL0_dev)
       
       allocate(energydev(0:Ntot_Cell-1))
-      allocate(DR_Cell_dev(0:Ntot_Cell*26*3-1))
+      allocate(DR_Cell_dev(0:Ntot_Cell*nnb_cell*3-1))
       allocate(hdev(0:Ndim*Ndim-1))
-      allocate(Map_Cell_dev(0:Ntot_Cell*26-1))
+      allocate(Map_Cell_dev(0:Ntot_Cell*nnb_cell-1))
       allocate(Sphere_Celldev(0:Ntot_Cell*Nat_Cell_Max*(Ndim+4)-1))
       allocate(Nat_Cell_dev(0:Ntot_Cell-1))
       allocate(Nl_Cell_dev(0:Ndim-1))
@@ -5577,8 +5372,8 @@ attributes(device) subroutine evaluate_cell_interactions( &
       VL0_dev         = VL0
       init = 1 
     else if (init == 3) then
-      if (allocated(DR_Cell_dev)) deallocate(DR_Cell_dev); allocate(DR_Cell_dev(0:Ntot_Cell*26*3-1))
-      if (allocated(Map_Cell_dev)) deallocate(Map_Cell_dev); allocate(Map_Cell_dev(0:Ntot_Cell*26-1))
+      if (allocated(DR_Cell_dev)) deallocate(DR_Cell_dev); allocate(DR_Cell_dev(0:Ntot_Cell*nnb_cell*3-1))
+      if (allocated(Map_Cell_dev)) deallocate(Map_Cell_dev); allocate(Map_Cell_dev(0:Ntot_Cell*nnb_cell-1))
       if (allocated(Sphere_Celldev)) deallocate(Sphere_Celldev); allocate(Sphere_Celldev(0:Ntot_Cell*Nat_Cell_Max*(Ndim+4)-1))
       if (allocated(Nat_Cell_dev)) deallocate(Nat_Cell_dev); allocate(Nat_Cell_dev(0:Ntot_Cell-1))
       if (allocated(Nl_Cell_dev)) deallocate(Nl_Cell_dev); allocate(Nl_Cell_dev(0:Ndim-1))
@@ -5661,6 +5456,7 @@ attributes(device) subroutine evaluate_cell_interactions( &
   subroutine computevirialgpu(pot_int, bool_tor, Ndim, Nat_Cell_Max, Ntot_Cell, Ntypes, Npatches_max, Ntor_max, &
                               sigp_factor, Rcp_factor, Rc_factor, sigma_tor_jon, &
                               h, Natoms, Temp, W_tot, P_vir)
+    use configuration, only: box_area, ndim_phys
     integer, intent(in) :: pot_int, bool_tor, Ndim, Nat_Cell_Max, Ntot_Cell, Ntypes, Npatches_max, Ntor_max, Natoms
     real(wp), intent(in) :: sigp_factor, Rcp_factor, Rc_factor, sigma_tor_jon
     real(wp), intent(in) :: h(0:Ndim*Ndim-1), Temp
@@ -5716,13 +5512,8 @@ attributes(device) subroutine evaluate_cell_interactions( &
     end do
     W_tot = real(W_sum / 2.0_dkind, wp)
     
-    if (Ndim == 2) then
-      Vol = h(0)*h(3) - h(1)*h(2)
-      P_vir = (real(Natoms, wp)*Temp + W_tot / 2.0_wp) / Vol
-    else
-      Vol = h(0)*(h(4)*h(8)-h(5)*h(7)) - h(3)*(h(1)*h(8)-h(2)*h(7)) + h(6)*(h(1)*h(5)-h(2)*h(4))
-      P_vir = (real(Natoms, wp)*Temp + W_tot / 3.0_wp) / Vol
-    end if
+    Vol = box_area(h)
+    P_vir = (real(Natoms, wp)*Temp + W_tot / ndim_phys) / Vol
   end subroutine computevirialgpu
 
   ! ==============================================================================
@@ -5747,11 +5538,11 @@ attributes(device) subroutine evaluate_cell_interactions( &
     real(wp), intent(in) :: tor_angle(0:Npart_types*Npatches_max*Ntor_max-1), Vpot_Matrix(0:Npart_types*Npatches_max*Npart_types*Npatches_max-1)
     real(wp), intent(in) :: h(0:Ndim*Ndim-1), beta, hmax, omax, sigp_factor, Rcp_factor, Rc_factor
     real(wp), intent(inout) :: Sphere_Cell(0:Ntot_Cell*Nat_Cell_Max*(Ndim+4)-1)
-    integer, intent(in) :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1), Map_Cell(0:Ntot_Cell*26-1)
+    integer, intent(in) :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1), Map_Cell(0:Ntot_Cell*nnb_cell-1)
     integer, intent(in) :: Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1)
-    real(wp), intent(in) :: DR_Cell(0:Ntot_Cell*26*3-1)
+    real(wp), intent(in) :: DR_Cell(0:Ntot_Cell*nnb_cell*3-1)
     real(dkind), intent(in) :: W_RU(0:Ndim-1)
-    integer, intent(in) :: Offset_CB(0:Ndim-1)
+    integer, intent(in) :: Offset_CB(0:ndim_phys-1)
     real(dkind), intent(inout) :: En_tot
 
     integer :: nblock, Ntot_jobs, TOTAL_THREADS, i, ierror
@@ -5779,7 +5570,7 @@ attributes(device) subroutine evaluate_cell_interactions( &
       call setup_random_kernel<<<nblock,NTHREAD>>>(seed_dev, offset, RND_States, TOTAL_THREADS)
       
       if (allocated(W_RU_dev)) deallocate(W_RU_dev); allocate(W_RU_dev(0:Ndim-1))
-      if (allocated(Offset_dev)) deallocate(Offset_dev); allocate(Offset_dev(0:Ndim-1))
+      if (allocated(Offset_dev)) deallocate(Offset_dev); allocate(Offset_dev(0:ndim_phys-1))
       if (allocated(Ntras_ac_dev)) deallocate(Ntras_ac_dev); allocate(Ntras_ac_dev(0:Ntot_Cell-1))
       if (allocated(Nrot_ac_dev)) deallocate(Nrot_ac_dev); allocate(Nrot_ac_dev (0:Ntot_Cell-1))
       if (allocated(Delta_E_dev)) deallocate(Delta_E_dev); allocate(Delta_E_dev (0:Ntot_Cell-1))
@@ -5873,7 +5664,7 @@ attributes(device) subroutine evaluate_cell_interactions( &
                          sigp_factor, Rcp_factor, Rc_factor, patch_radial_factor, sigma_tor_jon
     use rundata, only: pot_int, beta
     use Cell, only: Nat_Cell_Max, Ntot_Cell, Nsubset_Cell, List_Cell
-    integer, dimension(0:Ndim-1), intent(in) :: Offset
+    integer, dimension(0:ndim_phys-1), intent(in) :: Offset
     integer, intent(inout) :: Nswap_att_tot, Nswap_acc_tot
     real(dkind), intent(inout), optional :: En_tot
     integer :: nblock, TOTAL_THREADS, i, ierror
@@ -5968,7 +5759,7 @@ attributes(device) subroutine evaluate_cell_interactions( &
                          sigp_factor, Rcp_factor, Rc_factor, patch_radial_factor, sigma_tor_jon
     use rundata, only: pot_int, beta
     use Cell, only: Nat_Cell_Max, Ntot_Cell, Nsubset_Cell, List_Cell
-    integer, dimension(0:Ndim-1), intent(in) :: Offset
+    integer, dimension(0:ndim_phys-1), intent(in) :: Offset
     integer, intent(inout) :: Nswap_att_tot, Nswap_acc_tot
     real(dkind), intent(inout), optional :: En_tot
     integer :: nblock, TOTAL_THREADS, i, ierror
@@ -6065,16 +5856,16 @@ attributes(device) subroutine evaluate_cell_interactions( &
     integer, intent(inout) :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1)
     integer, intent(inout) :: Nat_Cell(0:Ntot_Cell-1)
     real(dkind), intent(in) :: W_RU(0:Ndim-1)
-    integer, intent(in) :: ivec(0:Ndim-1)
-    real(wp), intent(in) :: disp(0:Ndim-1)
+    integer, intent(in) :: ivec(0:ndim_phys-1)
+    real(wp), intent(in) :: disp(0:ndim_phys-1)
     integer :: nblock, ierror, Ntot_jobs
 
     if (init_shift == 0) then
       if (allocated(Sphere_Cell_new)) deallocate(Sphere_Cell_new); allocate(Sphere_Cell_new(0:Ntot_Cell*Nat_Cell_Max*(Ndim+4)-1))
       if (allocated(List_Cell_new)) deallocate(List_Cell_new); allocate(List_Cell_new(0:Ntot_Cell*Nat_Cell_Max*2-1))
       if (allocated(Nat_Cell_new)) deallocate(Nat_Cell_new); allocate(Nat_Cell_new(0:Ntot_Cell-1))
-      if (allocated(ivec_dev)) deallocate(ivec_dev); allocate(ivec_dev(0:Ndim-1))
-      if (allocated(disp_dev)) deallocate(disp_dev); allocate(disp_dev(0:Ndim-1))
+      if (allocated(ivec_dev)) deallocate(ivec_dev); allocate(ivec_dev(0:ndim_phys-1))
+      if (allocated(disp_dev)) deallocate(disp_dev); allocate(disp_dev(0:ndim_phys-1))
       init_shift = 1
     end if
     
@@ -6104,7 +5895,9 @@ attributes(device) subroutine evaluate_cell_interactions( &
                                       Sphere_Cell_new, List_Cell_dev, List_Cell_new, Nat_Cell_dev, Nat_Cell_new, &
                                       W_RU_dev, ivec_dev, disp_dev)
     ierror = cudaDeviceSynchronize()
-    Sphere_Cell = Sphere_Cell_new; List_Cell = List_Cell_new; Nat_Cell = Nat_Cell_new
+    Nat_Cell = Nat_Cell_new
+    if (any(Nat_Cell > Nat_Cell_Max)) error stop 'Cell shift exceeded particle capacity'
+    Sphere_Cell = Sphere_Cell_new; List_Cell = List_Cell_new
     Sphere_Celldev = Sphere_Cell_new; List_Cell_dev = List_Cell_new; Nat_Cell_dev = Nat_Cell_new
   end subroutine shiftcellsgpu
 
@@ -6203,8 +5996,8 @@ attributes(device) subroutine evaluate_cell_interactions( &
     integer, intent(in) :: Ndim, Nat_Cell_Max, Ntot_Cell
     real(wp), intent(in) :: h(0:Ndim*Ndim-1)
     real(wp), intent(in) :: Sphere_Cell(0:Ntot_Cell*Nat_Cell_Max*(Ndim+4)-1)
-    integer, intent(in) :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1), Map_Cell(0:Ntot_Cell*26-1), Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1)
-    real(wp), intent(in) :: DR_Cell(0:Ntot_Cell*26*3-1)
+    integer, intent(in) :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1), Map_Cell(0:Ntot_Cell*nnb_cell-1), Nl_Cell(0:Ndim-1), Nat_Cell(0:Ntot_Cell-1)
+    real(wp), intent(in) :: DR_Cell(0:Ntot_Cell*nnb_cell*3-1)
     real(dkind), intent(in) :: W_RU(0:Ndim-1)
 
     call clean()
@@ -6221,7 +6014,7 @@ attributes(device) subroutine evaluate_cell_interactions( &
     if (allocated(overlap_error)) deallocate(overlap_error)
     if (allocated(energy)) deallocate(energy)
 
-    allocate(DR_Cell_dev(0:Ntot_Cell*26*3-1)); allocate(Map_Cell_dev(0:Ntot_Cell*26-1))
+    allocate(DR_Cell_dev(0:Ntot_Cell*nnb_cell*3-1)); allocate(Map_Cell_dev(0:Ntot_Cell*nnb_cell-1))
     allocate(Sphere_Celldev(0:Ntot_Cell*Nat_Cell_Max*(Ndim+4)-1)); allocate(Nat_Cell_dev(0:Ntot_Cell-1))
     allocate(Nl_Cell_dev(0:Ndim-1)); allocate(List_Cell_dev(0:Ntot_Cell*Nat_Cell_Max*2-1))
     allocate(Sphere_Cell_new(0:Ntot_Cell*Nat_Cell_Max*(Ndim+4)-1)); allocate(List_Cell_new(0:Ntot_Cell*Nat_Cell_Max*2-1))
@@ -6575,8 +6368,8 @@ attributes(device) subroutine evaluate_cell_interactions( &
     real(wp), intent(out), device :: atom_energy(0:*)
     
     integer :: imol, imol2, m, indx_atm_aux, Nat_Cell_ijk, Nat_Cell_neigh
-    integer :: Nl0, Nl1, Nl2, ICell, indx_neigh_aux2, indx_atm_aux2, itypei, indx_neigh_auxp
-    integer :: jcell_x, jcell_y, jcell_z, Indx_Cell, orig_i, is_overlap, Indx_Cell2
+    integer ::  ICell, indx_neigh_aux2, indx_atm_aux2, itypei, indx_neigh_auxp
+    integer ::  Indx_Cell, orig_i, is_overlap, Indx_Cell2
     real(wp) :: xi, yi, zi, en_i, H11, H12, H13, H21, H22, H23, H31, H32, H33
     real(wp) :: Q0i, Q1i, Q2i, Q3i, R1(0:8), dx_neigh, dy_neigh, dz_neigh, a, pi, dospi
 
@@ -6617,12 +6410,12 @@ attributes(device) subroutine evaluate_cell_interactions( &
             
             if (is_overlap == 1) then; en_i = 9.0e33_wp; go to 10; end if
             
-            do ICell=0,25
-              Indx_Cell2 = Map_Cell(Indx_Cell*26 + ICell); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
+            do ICell=0,nnb_cell-1
+              Indx_Cell2 = Map_Cell(Indx_Cell*nnb_cell + ICell); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
               if (Nat_Cell_neigh > 0) then
-                dx_neigh = DR_Cell(Indx_Cell*26*3 + ICell*3)
-                dy_neigh = DR_Cell(Indx_Cell*26*3 + ICell*3 + 1)
-                dz_neigh = DR_Cell(Indx_Cell*26*3 + ICell*3 + 2)
+                dx_neigh = DR_Cell(Indx_Cell*nnb_cell*3 + ICell*3)
+                dy_neigh = DR_Cell(Indx_Cell*nnb_cell*3 + ICell*3 + 1)
+                dz_neigh = DR_Cell(Indx_Cell*nnb_cell*3 + ICell*3 + 2)
                 indx_neigh_aux2 = Indx_Cell2 * Nat_Cell_Max * 7
                 indx_neigh_auxp = Indx_Cell2 * Nat_Cell_Max * 2
                 
@@ -6663,8 +6456,8 @@ attributes(device) subroutine evaluate_cell_interactions( &
     real(wp), intent(out), device :: atom_energy(0:*)
     
     integer :: imol, imol2, m, indx_atm_aux, Nat_Cell_ijk, Nat_Cell_neigh
-    integer :: Nl0, Nl1, Nl2, ICell, indx_neigh_aux2, indx_atm_aux2, itypei, indx_neigh_auxp
-    integer :: jcell_x, jcell_y, jcell_z, Indx_Cell, orig_i, is_overlap, Indx_Cell2
+    integer ::  ICell, indx_neigh_aux2, indx_atm_aux2, itypei, indx_neigh_auxp
+    integer ::  Indx_Cell, orig_i, is_overlap, Indx_Cell2
     real(wp) :: xi, yi, zi, en_i, H11, H12, H13, H21, H22, H23, H31, H32, H33
     real(wp) :: Q0i, Q1i, Q2i, Q3i, R1(0:8), dx_neigh, dy_neigh, dz_neigh, pi
 
@@ -6706,12 +6499,12 @@ attributes(device) subroutine evaluate_cell_interactions( &
             
             if (is_overlap == 1) then; en_i = 9.0e33_wp; go to 10; end if
             
-            do ICell=0,25
-              Indx_Cell2 = Map_Cell(Indx_Cell*26 + ICell); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
+            do ICell=0,nnb_cell-1
+              Indx_Cell2 = Map_Cell(Indx_Cell*nnb_cell + ICell); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
               if (Nat_Cell_neigh > 0) then
-                dx_neigh = DR_Cell(Indx_Cell*26*3 + ICell*3)
-                dy_neigh = DR_Cell(Indx_Cell*26*3 + ICell*3 + 1)
-                dz_neigh = DR_Cell(Indx_Cell*26*3 + ICell*3 + 2)
+                dx_neigh = DR_Cell(Indx_Cell*nnb_cell*3 + ICell*3)
+                dy_neigh = DR_Cell(Indx_Cell*nnb_cell*3 + ICell*3 + 1)
+                dz_neigh = DR_Cell(Indx_Cell*nnb_cell*3 + ICell*3 + 2)
                 indx_neigh_aux2 = Indx_Cell2 * Nat_Cell_Max * 7
                 indx_neigh_auxp = Indx_Cell2 * Nat_Cell_Max * 2
                 
@@ -6753,8 +6546,8 @@ attributes(device) subroutine evaluate_cell_interactions( &
     real(wp), intent(out), device :: atom_energy(0:*)
     
     integer :: imol, jmol, l, m, Indx_Cell2, Nat_Cell_ijk, Nat_Cell_neigh
-    integer :: Nl0, Nl1, Nl2, ICell, imol2, jmol2, itypei, itypej, Indx, orig_i
-    integer :: indx_atm_aux, indx_atm_aux2, indx_neigh_aux2, indx_neigh_auxp, jcell_x, jcell_y, jcell_z, Indx_Cell
+    integer ::  ICell, imol2, jmol2, itypei, itypej, Indx, orig_i
+    integer :: indx_atm_aux, indx_atm_aux2, indx_neigh_aux2, indx_neigh_auxp, Indx_Cell
     
     real(wp) :: xi, yi, zi, en_i, DX, DY, DZ, RSQ, dist, H11, H12, H13, H21, H22, H23, H31, H32, H33, DXP, DYP, DZP
     real(wp) :: dx_neigh, dy_neigh, dz_neigh, Vrad, s_LJ_aux, eps_LJ_aux, VL0_aux, range_aux
@@ -6803,12 +6596,12 @@ attributes(device) subroutine evaluate_cell_interactions( &
               end if
             end do
             
-            do ICell=0,25
-              Indx_Cell2 = Map_Cell(Indx_Cell*26 + ICell); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
+            do ICell=0,nnb_cell-1
+              Indx_Cell2 = Map_Cell(Indx_Cell*nnb_cell + ICell); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
               if (Nat_Cell_neigh > 0) then
-                dx_neigh = DR_Cell(Indx_Cell*26*3 + ICell*3)
-                dy_neigh = DR_Cell(Indx_Cell*26*3 + ICell*3 + 1)
-                dz_neigh = DR_Cell(Indx_Cell*26*3 + ICell*3 + 2)
+                dx_neigh = DR_Cell(Indx_Cell*nnb_cell*3 + ICell*3)
+                dy_neigh = DR_Cell(Indx_Cell*nnb_cell*3 + ICell*3 + 1)
+                dz_neigh = DR_Cell(Indx_Cell*nnb_cell*3 + ICell*3 + 2)
                 indx_neigh_aux2 = Indx_Cell2 * Nat_Cell_Max * 7; indx_neigh_auxp = Indx_Cell2 * Nat_Cell_Max * 2
                 do l=0, Nat_Cell_neigh-1
                   jmol = indx_neigh_aux2 + l*7; jmol2 = indx_neigh_auxp + l*2
@@ -6871,8 +6664,8 @@ attributes(device) subroutine evaluate_cell_interactions( &
     real(wp), intent(out), device :: atom_energy(0:*)
     
     integer :: imol, jmol, kpatch, k, Indx_Cell2, Indx_Cell3, l, m, indx_atm_aux, Nat_Cell_ijk, Nat_Cell_neigh
-    integer :: Nl0, Nl1, Nl2, ICell, indx_neigh_aux2, imol2, jmol2, indx_atm_aux2, itypei, itypej, Indx2, Indx3, Indx4, indx_neigh_auxp
-    integer :: j3, j4, IndxT1, IndxT2, Indx, jcell_x, jcell_y, jcell_z, Indx_Cell, orig_i
+    integer ::  ICell, indx_neigh_aux2, imol2, jmol2, indx_atm_aux2, itypei, itypej, Indx2, Indx3, Indx4, indx_neigh_auxp
+    integer :: j3, j4, IndxT1, IndxT2, Indx, Indx_Cell, orig_i
     
     real(wp) :: xi, yi, zi, en_i, DX, DY, DZ, RSQ, dist, H11, H12, H13, H21, H22, H23, H31, H32, H33, DXP, DYP, DZP
     real(wp) :: Q0i, Q1i, Q2i, Q3i, Q102, Q112, Q122, Q132, Q10Q11, Q10Q12, Q10Q13, Q11Q12, Q11Q13, Q12Q13
@@ -6887,12 +6680,7 @@ attributes(device) subroutine evaluate_cell_interactions( &
 
     a = 1000.0_wp; pi = acos(-1.0_wp); dospi = 2.0_wp*pi
     Indx_Cell = (threadIdx%x + (blockIdx%x-1)*blockDim%x) - 1
-    Nl0 = Nl_Cell(0); Nl1 = Nl_Cell(1); Nl2 = Nl_Cell(2)
-    jcell_z = Indx_Cell/(Nl0*Nl1)
-    jcell_y = (Indx_Cell - Nl0*Nl1*jcell_z)/Nl0
-    if (jcell_y == 0 .and. jcell_z == 0) then; jcell_x = Indx_Cell; else; jcell_x = mod(Indx_Cell, jcell_y*Nl0 + jcell_z*Nl0*Nl1); end if
-    
-    if (jcell_x < Nl0 .and. jcell_y < Nl1 .and. jcell_z < Nl2) then
+    if (Indx_Cell < Ntot_Cell) then
         Nat_Cell_ijk = Nat_Cell(Indx_Cell)
         
         if (Nat_Cell_ijk > 0) then
@@ -7021,9 +6809,9 @@ attributes(device) subroutine evaluate_cell_interactions( &
               end if
             end do
             
-            do ICell=0,25
-              Indx_Cell2 = Map_Cell(Indx_Cell*26 + ICell); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
-              Indx_Cell3 = Indx_Cell*26*3 + ICell*3
+            do ICell=0,nnb_cell-1
+              Indx_Cell2 = Map_Cell(Indx_Cell*nnb_cell + ICell); Nat_Cell_neigh = Nat_Cell(Indx_Cell2)
+              Indx_Cell3 = Indx_Cell*nnb_cell*3 + ICell*3
               dx_neigh = DR_Cell(Indx_Cell3); dy_neigh = DR_Cell(Indx_Cell3+1); dz_neigh = DR_Cell(Indx_Cell3+2)
               
               if (Nat_Cell_neigh > 0) then
@@ -7183,16 +6971,16 @@ attributes(device) subroutine evaluate_cell_interactions( &
     ! ====================================================================
     If (.Not. Allocated(List_Cell_dev)) Allocate(List_Cell_dev(0:Ntot_Cell*Nat_Cell_Max*2-1))
     If (.Not. Allocated(Nat_Cell_dev)) Allocate(Nat_Cell_dev(0:Ntot_Cell-1))
-    If (.Not. Allocated(DR_Cell_dev)) Allocate(DR_Cell_dev(0:Ntot_Cell*26*3-1))
-    If (.Not. Allocated(Map_Cell_dev)) Allocate(Map_Cell_dev(0:Ntot_Cell*26-1))
+    If (.Not. Allocated(DR_Cell_dev)) Allocate(DR_Cell_dev(0:Ntot_Cell*nnb_cell*3-1))
+    If (.Not. Allocated(Map_Cell_dev)) Allocate(Map_Cell_dev(0:Ntot_Cell*nnb_cell-1))
     If (.Not. Allocated(Nl_Cell_dev)) Allocate(Nl_Cell_dev(0:Ndim-1))
     If (.Not. Allocated(hdev)) Allocate(hdev(0:Ndim*Ndim-1))
 
     Sphere_Cell_dev = Sphere_Cell(0:Ntot_Cell*Nat_Cell_Max*(Ndim+4)-1)
     List_Cell_dev   = List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1)
     Nat_Cell_dev    = Nat_Cell(0:Ntot_Cell-1)
-    DR_Cell_dev     = DR_Cell(0:Ntot_Cell*26*3-1)
-    Map_Cell_dev    = Map_Cell(0:Ntot_Cell*26-1)
+    DR_Cell_dev     = DR_Cell(0:Ntot_Cell*nnb_cell*3-1)
+    Map_Cell_dev    = Map_Cell(0:Ntot_Cell*nnb_cell-1)
     Nl_Cell_dev     = Nl_Cell(0:Ndim-1)
     hdev            = h
     

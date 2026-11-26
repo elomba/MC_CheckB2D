@@ -1,8 +1,10 @@
-# GPU-Accelerated Monte Carlo for Patchy Particles/Simple fluid mixtures
+# MC_CheckB2D
 
-**Current release: 2.9.2**
+GPU-accelerated Monte Carlo for two-dimensional particle systems in NVT and NpT. This port starts from MC_Checkerboard 2.9.2 and retains its CUDA Fortran checkerboard layout and three-coordinate file formats.
 
-A high-performance GPU-accelerated Monte Carlo simulation code for patchy particle systems  with anisotropic interactionsi and simple fluid mixtures in NVT and NpT ensembles.
+Particle centers move in the periodic xy plane. On input, all z coordinates must agree within `1e-6`. The input z bounds are ignored. The code recenters particles to exactly `z = 0` and uses z bounds `[-0.5, 0.5)` for every data file and trajectory. The internal scaled z coordinate is `0.5`. The checkerboard uses eight neighbor cells and four xy parity sets. The compatibility z extent has one cell.
+
+The 2D model scope is hard disks (`HS`), truncated shifted Lennard-Jones (`LJ`), and isotropic tabulated interactions (`TABLE`). Patchy models retain three-dimensional quaternion rotations and are experimental in the planar code. Hybrid MC uses LAMMPS in 2D for `TABLE` with an NVE integrator and `fix enforce2d`. SSP rigid-body HMC is unsupported.
 
 ## Authors
 
@@ -12,7 +14,7 @@ A high-performance GPU-accelerated Monte Carlo simulation code for patchy partic
 
 Instituto de Química Física Blas Cabrera (IQF-CSIC)
 
-**Date:** August 2026
+**2D port:** November 2026
 
 ---
 
@@ -93,13 +95,13 @@ Lennard-Jones reduced units are used. Potentials are truncated and shifted at ra
 
 #### Checkerboard Implementation
 - `InitializeCheckerboard.cuf` - Setup cell decomposition and neighbor lists
-- `UpdateCheckerboard.cuf` - Rebuild cells after volume changes
+- `UpdateCheckerboard.cuf` - Rebuild cells after area changes
 - `MCsweep_Checkerboard.cuf` - Perform MC sweeps over checkerboard sets
 - `Shift_Cells.cuf` - Random cell boundary shifts to avoid artifacts
 
 #### I/O and Utilities
 - `Read_input_data_nml.cuf` - Read input parameters and configurations
-- `Volume_move.cuf` - NPT volume change moves
+- `Volume_move.cuf` - NpT area change moves
 - `netcdf_trajectory.cuf` - NetCDF trajectory output module
 - Various output routines for trajectories and properties
 
@@ -107,7 +109,7 @@ Lennard-Jones reduced units are used. Potentials are truncated and shifted at ra
 
 ## Compilation
 
-> For a comprehensive, step-by-step installation guide covering HPC module environments, LAMMPS compilation for HMC, Makefile customization, and troubleshooting, see [INSTALL.md](file:///home/e.lomba/MC_Checkerboard/INSTALL.md).
+> For a comprehensive, step-by-step installation guide covering HPC module environments, LAMMPS compilation for HMC, Makefile customization, and troubleshooting, see [INSTALL.md](INSTALL.md).
 
 ### Prerequisites for NetCDF Support
 
@@ -185,14 +187,7 @@ MCCB-gpu filename.nml 1
 
 ### Example Input Structure
 
-Each potential model has a self-contained example directory under `examples/`, with its own namelist input and `data.atoms` configuration:
-
-- **`examples/HS/`** - Non-additive binary hard-sphere mixture (`datos.nml`)
-- **`examples/LJ/`** - Plain (isotropic) Lennard-Jones mixture (`datos.nml`)
-- **`examples/LJG/`** - Lennard-Jones-Gauss patchy system with angular/torsional patches (`input.d`)
-- **`examples/SSP/`** - Site-Site Patchy (tetrahedral, 4-patch) system (`datos_ssp_tetrahedral.nml`); also includes `data.atoms_lammps` / `data.atoms_lammps_reduced` and, at `examples/in.ssp`, `examples/forcefield.lj`, `examples/log.lammps`, the companion LAMMPS input/output used to cross-validate the SSP potential against LAMMPS (see [Mapping SSP to LAMMPS](#mapping-ssp-to-lammps-4) below)
-
-The namelist filename passed as the first command-line argument to `MCCB-gpu` is arbitrary (`datos.nml`, `input.d`, etc. are just naming conventions used across these examples).
+The runnable examples are [HS2D](examples/HS2D), [LJ2D](examples/LJ2D), and [TABLE2D](examples/TABLE2D). Each directory supplies `datos.nml` and a planar LAMMPS `data.atoms`. TABLE2D also supplies the shifted LJ table used by MC and LAMMPS. See [examples/README.md](examples/README.md) for commands.
 
 ### Output Files
 
@@ -202,7 +197,7 @@ The namelist filename passed as the first command-line argument to `MCCB-gpu` is
 - `trajectory.lammpstrj` - LAMMPS trajectory with coordinates, quaternions, cell data (if `plain` or `both`)
 
 **Simulation Data**:
-- `run-data.dat` - Time series of properties (energy, pressure, box dimensions)
+- `run-data.dat` - Time series of temperature, areal density, area, box edges, and energy per particle
 - `data.restart` - Restart file configuration
 - `input-restart.nml` - Restart input file with current parameters
 - `clusevol_mc.dat` - Time evolution of clusters showing step, total clusters, maximum cluster size, total number of clustered particles, and percentage of clustered particles.
@@ -210,7 +205,7 @@ The namelist filename passed as the first command-line argument to `MCCB-gpu` is
 - `mclast_clconf.lammpstrj` - Final cluster configuration output formatted in LAMMPS trajectory format for VMD visualization.
 - `mclast_brdconf.lammpstrj` - Final cluster border configuration based on geometric asymmetry criterion formatted in LAMMPS trajectory format.
 
-**Standard Output**: Clean single-line progress table containing step index, total energy, instantaneous virial pressure `P σ³/kT`, density, translation/rotation acceptance ratios, moves per particle, cell grid size, CPU/GPU timing, and conditionally integrated cluster metrics (`N_Clust`, `Max_Cl`, `%Clust`) and AVBMC acceptance ratios (`P_AV_in`, `P_AV_out`). For all systems (both isotropic `pot_int < 1` and anisotropic `pot_int >= 1`), the instantaneous virial pressure `P σ³/kT` is calculated on GPU and reported at every `Nsave` steps, accumulated into thermodynamic averages, and embedded in the NetCDF trajectory stress tensor (see [Virial Pressure Calculation](#virial-pressure-calculation-all-interaction-potentials) below).
+**Standard output** reports reduced pressure, the energy per particle for soft potentials, move acceptance, the cell count, and timing at each `Nsave` interval. It reports areal density for NpT and prints production averages at the end.
 
 ---
 
@@ -225,13 +220,13 @@ The namelist filename passed as the first command-line argument to `MCCB-gpu` is
 ### Monte Carlo Control
 - `istep_ini`, `istep_fin` - Initial and final step numbers
 - `Neq` - Equilibration steps
-- `Nmove` - Number of trial moves per particle executed in each MC sweep (step). A single call to `MCsweep()` processes 100% of particles across all 8 checkerboard cell sets; every particle is subjected to `Nmove` trial moves (translations for isotropic models, or `Nmove/2` translations + `Nmove/2` rotations for anisotropic patchy models).
+- `Nmove` - Number of trial moves per particle executed in each MC sweep (step). A single call to `MCsweep()` processes 100% of particles across the four checkerboard sets; every particle is subjected to `Nmove` trial moves (translations for isotropic models, or `Nmove/2` translations + `Nmove/2` rotations for anisotropic patchy models).
 - `Nsave`, `Ndump` - Output frequencies
 - `Nrestart` - Restart file frequency
 - `data_file` - Path to the initial configuration file in LAMMPS format (default: `data.atoms`)
 - `ncluster` - Perform cluster analysis every `ncluster` steps (default: `0`, which disables clustering)
 - `rcl` - Cutoff distance for clustering (default: `1.8`). For patchy particle models, `rcl` should be set to the patch-patch interaction cutoff distance (e.g. $R_{\text{cut}} \approx 0.337$) to correctly identify physically bonded networks.
-- `minPts` - Minimum number of neighbors for a core node in DBSCAN (default: `3`)
+- `minPts` - Minimum number of points including the particle itself for a core node in DBSCAN (default `2*ndim_phys+1 = 5`)
 - `asym_threshold` - Geometric asymmetry parameter threshold (normalized net neighbor displacement vector magnitude) for identifying surface/border points of clusters (default: `0.5`)
 - `cluster_types` - Integer array of up to 10 particle species to include in cluster analysis. Default is `-1` (unspecified). Accepts either 0-based (`0`) or 1-based (`1`) indexing for species selection (e.g., both `cluster_types = 0` and `cluster_types = 1` select the first species).
 
@@ -245,16 +240,22 @@ geometry favors isolated source particles for IN moves and small-cluster or
 surface source particles for OUT moves. Every eligible particle retains unit
 baseline weight; a favored particle has weight 5. Thus every proposal has a
 possible reverse even when cluster labels change. The default crossover size
-is `2*minPts` (6 for the default `minPts=3`). Connected components use `rcl`
-and `cluster_types`; DBSCAN reporting remains a separate analysis.
+is `2*minPts` (10 with the default `minPts=5`). Connected components use `rcl`
+and `cluster_types`. DBSCAN reporting uses the same planar neighbor geometry. The
+asymmetry is the magnitude of the mean of the unit xy vectors to the
+neighbors, so it ranges from 0 for a balanced neighborhood to 1 for a fully
+aligned one. `asym_threshold` (default 0.5), the crossover size, and
+`bound_min_neighbors` (default 1) are tunable heuristics. When the clustering
+cutoff exceeds the simulation cell width, the analysis uses a full xy
+distance search to include particles beyond the adjacent cells.
 
 After target selection, the code chooses an IN move with probability
 `avbmc_p_in` or an OUT move otherwise.
 For the chosen target, it counts eligible movable particles inside and outside
-a minimum-image sphere of radius `avbmc_rbind` (default `1.5*rangepp`).
+a minimum-image disk of radius `avbmc_rbind` (default `1.5*rangepp`).
 Every attempt uses `avbmc_k_trials` position and uniform-quaternion trials in
-the destination volume and the old state plus `K-1` trials in the source
-volume. The full host pair energy includes the core and patch interactions.
+the destination area and the old state plus `K-1` trials in the source
+area. The full host pair energy includes the core and patch interactions.
 
 Let `T_X(t)` be the normalized target-selection probability and `S_X(j)`
 the normalized source-selection probability for the chosen kernel and
@@ -290,13 +291,13 @@ statistical checks.
 ### Identity Swap Moves (Multicomponent Mixtures)
 - `swap_moves` - Enable GPU-accelerated identity swap moves (`.true.` / `.false.`, default: `.false.`). Supported for multicomponent mixtures ($N_{\text{part\_types}} \ge 2$) across all interaction potentials: Hard Spheres (`HS`), Lennard-Jones (`LJ`), Tabulated potentials (`TABLE`), Angular Patchy (`LJG`), and Site-Site Patchy (`SSP`). In multicomponent systems ($N_{\text{species}} > 2$), the two distinct species involved in each swap attempt are chosen uniformly at random.
   > **Note / Consistency Requirement:** Identity swap moves require at least two species (`Npart_types >= 2`). Setting `swap_moves = .true.` with $N_{\text{part\_types}} < 2$ will trigger an immediate fatal error and cleanly terminate the simulation during input initialization.
-- `Nswap` - Number of swap sub-passes executed per swap step (default: `1`). Each sub-pass performs 8 checkerboard subset intra-cell sweeps and 4 long-range cross-cell sweeps.
+- `Nswap` - Number of swap sub-passes executed per swap step (default: `1`). Each sub-pass visits the four sets for intra-cell swaps and again for cross-cell swaps.
 - `Nswapf` - Frequency (in MC sweeps) of identity swap moves (default: `1`, i.e., swap moves attempted every sweep when `swap_moves = .true.`).
 - **Adaptive Swap Throttling**: When active, the main simulation controller monitors the rolling swap acceptance rate ($P_{\text{swap}}$). If $P_{\text{swap}}$ drops below $0.00005$ due to high-density compositional jamming, `Nswapf` is automatically throttled to `100` sweeps (saving GPU compute time) and automatically restored to `1` if $P_{\text{swap}}$ recovers.
 
 ### Hybrid Monte Carlo (HMC) & LAMMPS Moves
 - `lammps` - Master logical switch in `&Control_Params` to enable hybrid Monte Carlo moves driven by in-memory LAMMPS molecular dynamics (`.true.` / `.false.`, default: `.false.`).
-  > **Potential Model Compatibility:** Hybrid LAMMPS moves are supported for Tabulated potentials (`model = 'TABLE'`) and Site-Site Patchy potentials (`model = 'SSP'`). An initial verification check is performed during initialization: if `lammps = .true.` is specified for Hard Spheres (`HS`), Lennard-Jones (`LJ`), or Angular Patchy (`LJG`) potentials, an explicit warning is printed to stdout and LAMMPS moves are safely disabled (`lammps = .false.`, `Nmc_hmc = 0`).
+LAMMPS HMC supports `model = 'TABLE'`. It samples two independent Maxwell velocity components per particle at unit mass, keeps `vz = 0`, and uses the full change in potential and kinetic energy for the Metropolis test.
 
 #### The `&Lammps_Params` Namelist
 Internal LAMMPS molecular dynamics parameters can be optionally configured via the dedicated `&Lammps_Params` namelist block:
@@ -316,15 +317,17 @@ Internal LAMMPS molecular dynamics parameters can be optionally configured via t
 All parameters are optional and have hard-coded defaults. In restart checkpoints (`input-restart.nml`), the active `&Lammps_Params` block is automatically preserved alongside `lammps = T` in `&Control_Params`.
 
 ### Thermodynamic Parameters
-- `temp0`, `temp1` - Initial and final temperatures (Kelvin)
-- `pres` - Pressure (NpT ensemble)
+- `temp0`, `temp1` - Initial and final reduced temperatures, $k_BT/\epsilon$
+- `pres` - Reduced 2D pressure $P\sigma^2/\epsilon$. For hard disks at the default $k_BT=1$, its numerical value is $\beta P\sigma^2$.
 - `npt` - Enable NpT ensemble (`.true.` / `.false.`, default: `.false.`)
-- `Nvolf` - Frequency (in MC sweeps) of NpT volume change moves (default: `1`, i.e., volume move attempted every sweep when `npt = .true.`)
+- `Nvolf` - Interval in sweeps between NpT area proposals (default `1`)
 
 ### MC Displacement Parameters
 - `hmax` - Maximum translation distance
 - `omax` - Maximum rotation angle
-- `vmax` - Maximum volume change (NpT)
+- `iscale = 0` or `1` - Square xy box with symmetric area proposals. `vmax(0)` is the full proposal width in area units.
+- `iscale = 2` - Independent proposals for Lx and Ly. `vmax(0:1)` are the full proposal widths in length units.
+- `vmax(2)` is ignored. In all modes $A=L_xL_y$, $\rho=N/A$, and the Metropolis log ratio is $-\beta(\Delta U+P\Delta A)+N\ln(A'/A)$.
 - `displ_update` - Enable adaptive adjustment
 
 ### Potential Model
@@ -335,28 +338,26 @@ For the center-center distance $r$ between particles of types $i$ and $j$ with p
 $$V_{ij}(r) = \begin{cases} \infty & r < \sigma_{ij} \\ 0 & r \ge \sigma_{ij} \end{cases}$$
 The potential is athermal, so the temperature never enters the Metropolis acceptance in the NVT ensemble; a trial move is accepted if and only if it produces no overlap. For **non-additive** mixtures the cross diameter is independent, $\sigma_{ij} \ne \tfrac{1}{2}(\sigma_{ii}+\sigma_{jj})$, and is read directly from the `--- HS SIGMA MATRIX ---`.
 
-> **NpT note:** With the isotropic proposal uniform in box length $L$, the acceptance rule is $\min[1,\exp(-\beta P\,\Delta V + (N+2/3)\ln(V'/V))]$ for hard spheres. Since HS is athermal the code fixes $\beta = 1$, so the input `pres` is interpreted as the **reduced pressure** $P^* = P/k_BT$ (equivalently $\beta P$).
-
 #### Virial Pressure Calculation (All Interaction Potentials)
 
-For all simulated systems (both isotropic simple fluids and anisotropic patchy particles), the exact thermodynamic virial pressure conjugate to volume in Monte Carlo NpT simulations ($P = -\partial F/\partial V = (Nk_BT + \frac{1}{3}W)/V$) is computed and monitored:
+For all simulated systems (both isotropic simple fluids and anisotropic patchy particles), the exact thermodynamic virial pressure conjugate to area in Monte Carlo NpT simulations ($P = -\partial F/\partial A = (Nk_BT + W/2)/A$) is computed and monitored:
 
 1. **Lennard-Jones (`model = 'LJ'`, `pot_int = 0`)**:
    Smooth continuous pairwise forces are calculated analytically:
    $$w(r) = -r \frac{dV}{dr} = 24\epsilon \left[ 2\left(\frac{\sigma}{r}\right)^{12} - \left(\frac{\sigma}{r}\right)^6 \right], \quad F(r) = \frac{w(r)}{r}$$
    The total scalar virial $W = \sum_{i < j} r_{ij} F(r_{ij})$ is evaluated across all checkerboard cell sets using the dedicated GPU kernel `virialGPU_LJ`. The thermodynamic virial pressure is then given by:
-   $$P_{\text{virial}} = \frac{N k_B T + \frac{1}{3} W}{V}$$
+   $$P_{\text{virial}} = \frac{N k_B T + W/2}{A}$$
 
-2. **Tabulated Potentials (`model = 'TABLE'`, `pot_int < 0`)**:
+2. **Tabulated Potentials (`model = 'TABLE'`, `pot_int = 0`)**:
    Pairwise forces $F(r) = -dV/dr$ are parsed from column 4 of LAMMPS table files (`table_F`) and evaluated via Catmull-Rom cubic spline interpolation. The pairwise virial is $w(r) = r \cdot F(r)$, and the total virial is accumulated with GPU acceleration via `virialGPU_LJ`.
 
 3. **Hard Spheres (`model = 'HS'`, `pot_int = -1`)**:
    Because hard-sphere forces are impulsive, there is no smooth pairwise virial to sum. Instead the code uses the exact Lebowitz-Percus contact theorem for a multicomponent hard-sphere mixture:
-   $$P = \rho T + \frac{2\pi}{3} T \sum_{a,b} \rho_a \rho_b\, \sigma_{ab}^3\, g_{ab}(\sigma_{ab}^+)$$
-   where $\rho_a = N_a/V$ is the partial number density of species $a$ and $g_{ab}(\sigma_{ab}^+)$ is the contact value of the pair correlation function for species pair $(a,b)$.
+   $$P = \rho T + \frac{\pi}{2} T \sum_{a,b} \rho_a \rho_b\, \sigma_{ab}^2\, g_{ab}(\sigma_{ab}^+)$$
+   where $\rho_a = N_a/A$ is the partial number density of species $a$ and $g_{ab}(\sigma_{ab}^+)$ is the contact value of the pair correlation function for species pair $(a,b)$.
    To achieve maximum precision even at high packing densities near the equation of state divergence, the Virial calculation combines two advanced schemes:
    - **Fine Shell Resolution & Log-Linear Contact Fit**: Pair separations are histogrammed into 10 fine shells of width $\delta_{ab} = 0.0025\,\sigma_{ab}$ right at contact ($r \in [\sigma_{ab},\, 1.025\,\sigma_{ab})$). The contact value $g_{ab}(\sigma_{ab}^+)$ is obtained via a Log-Linear least-squares fit ($\ln g(r) = a + b(r - \sigma_{ab})$), matching the physical exponential decay of pair correlations near contact.
-   - **Block Time-Accumulation (NpT / NVT Compatible)**: Pair distance counts and box volume are accumulated periodically across all MC cycles within each `Nsave` window (`Accumulate_HS_Virial_Histogram`). The reported $P_{\text{virial}}$ is computed from the window-averaged contact distribution $\langle g_{ab}(\sigma_{ab}^+) \rangle$ and average volume $\langle V \rangle$, reducing statistical counting noise by $\sim 3.16\times$.
+   - Each histogram bin uses the annulus area $\pi(r_{out}^2-r_{in}^2)$. NpT averages weight each count by $1/A$ and average the ideal term over $N/A$. For a monodisperse system, $Z=\beta P/\rho=1+2\eta g(\sigma^+)$ with $\eta=\pi\rho\sigma^2/4$.
 
 4. **Angular Patchy Interactions (`model = 'LJG'`, `pot_int = 1`)**:
    Under virtual center-of-mass scaling $\mathbf{R}_{ij} \to \lambda \mathbf{R}_{ij}$ with fixed molecular orientations (rigid bodies), the center-of-mass direction $\hat{\mathbf{R}}_{ij} = \mathbf{R}_{ij}/r_{ij}$ and inter-patch directional/torsional angles $\Omega_1, \Omega_2, \theta_{\text{tor}}$ are scale-invariant ($\partial \Phi / \partial \lambda = 0$). The molecular virial is derived analytically:
@@ -364,7 +365,7 @@ For all simulated systems (both isotropic simple fluids and anisotropic patchy p
    where $\Phi = Vangtor\_max$ is the maximum patch-patch angular factor, $F_X(r) = \frac{1}{2}[1 + \tanh(a(r - x_{\text{op}}))]$, and $w_{\text{LJ}}(r) = -r dV_{\text{rad}}/dr$. Evaluated on GPU via `virialGPU_angular`.
 
 5. **Site-Site Continuous Patchy Interactions (`model = 'SSP'`, `pot_int = 2`; `model = 'SB'`, `pot_int = 3`)**:
-   For rigid patchy particles with off-center attractive interaction sites, the molecular virial conjugate to volume scaling is:
+   For rigid patchy particles with off-center attractive interaction sites, the molecular virial conjugate to area scaling is:
    $$W = \sum_{i < j} \mathbf{R}_{ij} \cdot \mathbf{f}_{ij}^{\text{CM}} = \sum_{i < j} \left( w_{\text{core}}(r_{ij}) + \sum_{\alpha \in i} \sum_{\beta \in j} F_{\text{patch}}(d_{\alpha\beta}) \frac{\mathbf{R}_{ij} \cdot \mathbf{d}_{\alpha\beta}}{d_{\alpha\beta}} \right)$$
    where $\mathbf{d}_{\alpha\beta} = \mathbf{R}_{ij} + \mathbf{p}_{j,\beta} - \mathbf{p}_{i,\alpha}$, $F_{\text{patch}}(d) = -dV_{\text{patch}}/dd$, and $w_{\text{core}}(r) = -r dV_{\text{core}}/dr$ (WCA + tail for SSP, PHS for SB). Evaluated on GPU via `virialGPU_sitesite`.
 
@@ -380,17 +381,17 @@ In dense multicomponent fluid mixtures ($N_{\text{species}} \ge 2$), traditional
 
 **Checkerboard Parallelization Strategy:**
 1. **Intra-Cell Identity Swaps (`subsweep_HS_swap`, `subsweep_LJ_swap`, `subsweep_angular_swap`, `subsweep_sitesite_swap`)**:
-   - In each of the 8 cellular checkerboard subsets, all active cells are separated by $\ge 1$ buffer cell from each other, ensuring completely conflict-free parallel execution.
+   - In each of the four checkerboard sets, all active cells are separated by $\ge 1$ buffer cell from each other, ensuring completely conflict-free parallel execution.
    - For every active cell containing at least two particles, two distinct species $(S_A, S_B)$ are selected at random. If particles of both species are present ($n_A \ge 1$ and $n_B \ge 1$), a candidate pair $(a \in S_A, b \in S_B)$ is chosen uniformly.
-   - GPU warp threads concurrently test the central cell and all 26 neighboring cells for energy change $\Delta E = E_{\text{new}} - E_{\text{old}}$ (or hard-core overlaps under HS).
+   - GPU warp threads concurrently test the central cell and all eight neighboring cells for energy change $\Delta E = E_{\text{new}} - E_{\text{old}}$ (or hard-core overlaps under HS).
    - Because orientations differ between particles $a$ and $b$, their mutual pair interaction $u(a, b)$ is evaluated both before and after the swap:
      $$\Delta E_{ab} = u(a_{\text{new}}, b_{\text{new}}) - u(a_{\text{old}}, b_{\text{old}})$$
    - The move is accepted according to the Metropolis-Hastings criterion:
      $$\alpha = \min\left(1, e^{-\beta\,\Delta E}\right)$$
      (since intra-cell swaps preserve local species numbers $n_A$ and $n_B$, the Hastings ratio is unity).
 2. **Long-Range Cross-Cell Identity Swaps (`subsweep_HS_cross_swap`, `subsweep_LJ_cross_swap`, `subsweep_angular_cross_swap`, `subsweep_sitesite_cross_swap`)**:
-   - Spatially separated cell pairs $(C_1, C_2)$ situated at $(j_x, j_y, j_z)$ and $(j_x + N_{lx}/2, j_y + N_{ly}/2, j_z + N_{lz}/2)$ are paired across opposite halves of the box ($\text{separation} \ge L/2 > R_c$).
-   - Because their 26-neighborhoods are completely disjoint, both local neighborhoods are evaluated in parallel.
+   - Pairs stay in the same xy parity set and are visited once. For each axis the pairing uses a half-box translation when the number of cells in that parity is even and reflection of the parity indices when it is odd.
+   - Active cells are separated by at least two cell indices along an in-plane axis. Their neighborhoods can share read-only buffer cells.
    - A symmetric coin toss selects swap direction ($S_A \to S_B$ in cell 1 and $S_B \to S_A$ in cell 2, or vice versa) to ensure microscopic reversibility.
    - Acceptance satisfies exact detailed balance via the Hastings factor and Boltzmann weight:
      $$\alpha = \min\left(1, \frac{n_{A,1}\, n_{B,2}}{(n_{B,1} + 1)(n_{A,2} + 1)}\, e^{-\beta\,\Delta E}\right)$$
@@ -486,7 +487,7 @@ The input reader checks that `rangeP` covers the two patch offsets plus
 
 The current AVBMC-1 implementation uses a fixed mixture of small-cluster and
 large-surface proposal kernels. It moves an eligible particle between the
-inside and outside of a selected target's binding sphere, using $K$
+inside and outside of a selected target's binding disk, using $K$
 destination trials and the old configuration plus $K-1$ source trials.
 Let $T_X,T_Y$ denote forward and reverse target-selection probabilities,
 and $S_X,S_Y$ the corresponding source-particle probabilities. For move
@@ -535,20 +536,20 @@ The codebase has a decoupled potential architecture that allows developers to ea
 
 ## Checkerboard Decomposition
 
-The code uses a 3D checkerboard decomposition [1] that divides the simulation box into cells:
+The checkerboard divides the periodic xy plane into an even grid of at least 4×4 cells.
 
-- **8 Checkerboard Sets**: In 3D, cells are grouped into 8 sets based on (x,y,z) parity
-- **Conflict-Free Parallelization**: All cells in a set can be updated simultaneously
-- **Cell Size**: Automatically determined as ~1.1 × interaction range
-- **Neighbor Lists**: Each cell tracks 26 neighbors with precomputed displacement vectors
+- Four parity sets use `(ix mod 2, iy mod 2)`. Each sweep visits all four in shuffled order.
+- Each cell tracks eight adjacent xy neighbors with precomputed displacement vectors. The third vector component is zero.
+- The target cell width is about 1.1 times the maximum interaction range.
+- Particle and trajectory records retain three coordinates, with one compatibility cell along z.
 
-This scheme enables efficient GPU parallelization while maintaining detailed balance.
+The stencil visits eight neighbor cells per active cell, a reduction of 69.2% from the embedded baseline. The self cell is handled separately.
 
 ---
 
 ## Performance Tips
 
-1. **Cell Grid**: System should have at least 4×4×4 cells for optimal performance
+1. **Cell Grid**: System should have at least 4×4 cells in xy
 2. **GPU Memory**: For large systems (>10,000 particles), ensure sufficient GPU memory
 3. **Acceptance Rates**: Optimal ~40% for translations/rotations (automatically adjusted if `displ_update=.true.`)
 4. **Equilibration**: Allow sufficient equilibration (typically 10⁴-10⁵ sweeps) before production

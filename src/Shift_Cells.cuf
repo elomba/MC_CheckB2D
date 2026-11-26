@@ -8,8 +8,8 @@
 !   and prevents particles from being "trapped" near cell boundaries.
 !
 ! ARGUMENTS:
-!   ivec(0:ndim-1) - Direction vector for grid shift (+/-1 in x,y,z)
-!   disp(0:ndim-1) - Magnitude of displacement in each direction
+!   ivec(0:ndim_phys-1) - Direction vector for an x or y grid shift
+!   disp(0:ndim_phys-1) - Magnitude of displacement in each direction
 !
 ! METHOD:
 !   Calls GPU kernel to efficiently reassign all particles to their new cells
@@ -31,8 +31,8 @@ Subroutine Shift_Cells(ivec,disp)
    Use Configuration
    Use cuda_fortran
    Implicit None
-   Integer     :: ivec(0:ndim-1)  ! Shift direction vector
-   Real(wp)    :: disp(0:ndim-1)  ! Displacement magnitude
+   Integer     :: ivec(0:ndim_phys-1)  ! Shift direction vector
+   Real(wp)    :: disp(0:ndim_phys-1)  ! Displacement magnitude
 
    ! Call GPU kernel to perform cell boundary shift and particle reassignment
    call shiftcellsgpu(Ndim,Nat_Cell_Max, Ntot_Cell, Nl_Cell, Sphere_Cell, List_Cell, Nat_Cell, W_RU, ivec, disp)

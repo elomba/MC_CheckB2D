@@ -1,0 +1,25 @@
+{
+  "status": "passed",
+  "nonplanar": "rejected at |delta z| = 0.01",
+  "standard": {
+    "data atoms": 64,
+    "trajectory.lammpstrj": 5,
+    "mclast_conf.lammpstrj": 1,
+    "movie.xyz": 4,
+    "NetCDF frames": 4
+  },
+  "wide": {
+    "data atoms": 64,
+    "trajectory.lammpstrj": 5,
+    "mclast_conf.lammpstrj": 1,
+    "movie.xyz": 4,
+    "NetCDF frames": 4
+  },
+  "restart": {
+    "data atoms": 64,
+    "trajectory.lammpstrj": 5,
+    "mclast_conf.lammpstrj": 1,
+    "movie.xyz": 4,
+    "NetCDF frames": 4
+  }
+}

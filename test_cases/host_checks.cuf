@@ -1,0 +1,312 @@
+! Exercise host routines and the CPU LAMMPS library on systems without CUDA devices.
+Program host_checks
+   Use, Intrinsic :: iso_fortran_env, Only: int64
+   Use configuration
+   Use rundata
+   Use properties, Only: en_tot
+   Use Cell
+   Use mod_clusters, Only: cluster_cell_row
+   Use mod_avbmc, Only: avbmc_trial_position, avbmc_graph, avbmc_relocate_graph
+   Use tools, Only: Get_Inverse_matrix, Convert_Box_Units, Get_edges_angles, System_energy, Write_movie
+   Use netcdf_trajectory
+   Use lammps_hmc_wrapper, Only: init_hmc_lammps, setup_lammps_system, close_hmc_lammps, &
+                                sample_hmc_velocities, check_hmc_lammps, lmp, pos_real, vel_real
+   Implicit None
+   Character(16) :: mode
+   Real(wp) :: virial, pressure, xy(2), target(3), candidate(3), delta(2), d2
+   Real(dkind) :: r2_sum, r2_sq_sum, initial_h, final_h
+   Integer, Allocatable :: seed_words(:)
+   Logical :: overlap
+   Integer :: i, j, unit, frame
+   Integer, Parameter :: n_trials = 100000
+
+   Call Get_command_argument(1, mode)
+   If (mode == 'topology') Then
+      Call check_topology()
+      Stop
+   End If
+   Call Get_command_argument(2, input_filename)
+   Call Read_input_data
+   Call Random_seed(size=i)
+   Allocate(seed_words(i))
+   seed_words = [(Int(Modulo((Int(seed,int64)+1447*j)*1103515245_int64,2147483647_int64)), j=1,i)]
+   Call Random_seed(put=seed_words)
+   Call load_table_potentials
+   Call Read_init_conf
+   Call Get_Inverse_matrix
+   Call Convert_Box_Units
+   Call Get_edges_angles
+   If (Any(r(2::3) /= z_scaled_2d) .Or. h(8) /= Lz_2d) Error Stop 'Input plane was not normalized'
+   temp = temp0
+   beta = 1.0_wp/temp
+   Call System_energy(overlap)
+   If (overlap) Error Stop 'Unexpected initial overlap'
+   Call compute_virial_cpu(virial, pressure)
+   Write(*,'(A,ES24.15,1X,ES24.15)') 'HOST_ENERGY_PRESSURE ', en_tot, pressure
+
+   Select Case (mode)
+   Case ('io', 'geometry')
+      Call Initialize_checkerboard
+      Call validate_cell_topology()
+      Call check_occupancy()
+      Write(*,'(A,3(1X,I0))') 'PLANAR_CELL_GRID', Nl_Cell
+      If (mode == 'geometry') Stop
+      Call Write_final_conf
+      Open(674, file='trajectory.lammpstrj', status='replace')
+      Open(133, file='movie.xyz', status='replace')
+      Call netcdf_init_trajectory('trajectory.nc', natoms)
+      Do i = 1, 2
+         Call Write_movie(i)
+         Call Write_final_conf2(i)
+         Call netcdf_write_frame(i, natoms, r, q, itype, h, beta, P_virial=pressure)
+      End Do
+      Close(133)
+      Close(674)
+      Call netcdf_close_trajectory
+   Case ('hs_hist')
+      Write(*,'(A,2ES24.15)') 'HS_BOX_LENGTHS ', h(0), h(4)
+      Open(Newunit=unit, file='hs_frames.bin', access='stream', form='unformatted', status='old')
+      Do frame = 1, 2000
+         Do i = 0, natoms-1
+            Read(unit) xy
+            r(i*ndim:i*ndim+1) = xy
+         End Do
+         Call Accumulate_HS_Virial_Histogram()
+         If (Mod(frame,100) == 0) Then
+            Call HS_Virial_Pressure(pressure, .True.)
+            Write(*,'(A,ES24.15)') 'HS_BLOCK_PRESSURE ', pressure
+         End If
+      End Do
+      Close(unit)
+   Case ('avbmc')
+      Call check_trial_energy()
+      target = [0.98_wp, 0.02_wp, z_scaled_2d]
+      r2_sum = 0
+      r2_sq_sum = 0
+      Do i = 1, n_trials
+         Call avbmc_trial_position(target, Box, 1.5_wp, .True., candidate)
+         delta = candidate(1:2)-target(1:2)
+         delta = (delta-Anint(delta))*Box(0:1)
+         d2 = Sum(delta**2)
+         If (d2 > 1.5_wp**2 .Or. candidate(3) /= z_scaled_2d) Error Stop 'Invalid in-disk position'
+         r2_sum = r2_sum + d2
+         r2_sq_sum = r2_sq_sum + dble(d2)**2
+         Call avbmc_trial_position(target, Box, 1.5_wp, .False., candidate)
+         delta = candidate(1:2)-target(1:2)
+         delta = (delta-Anint(delta))*Box(0:1)
+         If (Sum(delta**2) < 1.5_wp**2 .Or. candidate(3) /= z_scaled_2d) Error Stop 'Invalid outside-disk position'
+      End Do
+      Write(*,'(A,2ES24.15)') 'AVBMC_R2 ', r2_sum/n_trials, &
+                             Sqrt((r2_sq_sum-r2_sum**2/n_trials)/(dble(n_trials)*(n_trials-1)))
+   Case ('hmc')
+      Call init_hmc_lammps(0)
+      Call setup_lammps_system
+      Call sample_hmc_velocities(temp)
+      Call lmp%command('run 0')
+      Call check_hmc_lammps()
+      initial_h = lmp%extract_compute('hmc_ke',0,0)%r64
+      If (initial_h <= 0) Error Stop 'LAMMPS velocities were not initialized'
+      Write(*,'(A,ES24.15)') 'HMC_INITIAL_KINETIC_ENERGY ', initial_h
+      initial_h = lmp%extract_compute("hmc_pe", 0, 0)%r64 + lmp%extract_compute("hmc_ke", 0, 0)%r64
+      Call lmp%command('run 20')
+      Call check_hmc_lammps()
+      final_h = lmp%extract_compute("hmc_pe", 0, 0)%r64 + lmp%extract_compute("hmc_ke", 0, 0)%r64
+      Write(*,'(A,2ES24.15)') 'HMC_DELTA_H_AND_PROBABILITY ', final_h-initial_h, &
+                             Exp(Min(0.0_dkind, (initial_h-final_h)/temp))
+      Call lmp%gather_atoms('x', 3, pos_real)
+      Call lmp%gather_atoms('v', 3, vel_real)
+      Call check_hmc_lammps()
+      If (Maxval(Abs(pos_real(1::3)-real(r(0::3),dkind)*Box(0))) < 1.0e-4_dkind) &
+         Error Stop 'Atoms did not move during HMC'
+      If (Any(pos_real(3::3) /= 0) .Or. Any(vel_real(3::3) /= 0)) Error Stop 'HMC left the z plane'
+      Write(*,'(A)') 'HMC: all z positions and velocities are exactly zero after 20 MD steps'
+      Call Initialize_checkerboard()
+      r(0::3) = Modulo(Real(pos_real(1::3)/Box(0),wp),1.0_wp)
+      r(1::3) = Modulo(Real(pos_real(2::3)/Box(1),wp),1.0_wp)
+      Call repopulate_checkerboard_cells()
+      Call check_occupancy()
+      Call close_hmc_lammps()
+   End Select
+Contains
+
+   Subroutine check_trial_energy()
+      Interface
+         Subroutine calc_single_particle_energy(id_atom, r_pos, e_total, is_overlap, q_pos)
+            Use set_precision
+            Integer, Intent(In) :: id_atom
+            Real(wp), Intent(In) :: r_pos(3)
+            Real(wp), Intent(Out) :: e_total
+            Logical, Intent(Out) :: is_overlap
+            Real(wp), Optional, Intent(In) :: q_pos(4)
+         End Subroutine calc_single_particle_energy
+      End Interface
+      Real(wp) :: old(3), trial(3), old_energy, trial_energy
+      Real(dkind) :: original_total, whole_delta, linked_delta
+      Logical :: failed
+
+      Call Initialize_checkerboard
+      old = r(0:2)
+      trial = old
+      trial(1) = trial(1)-0.065_wp
+      Call calc_single_particle_energy(1, old, old_energy, failed)
+      If (failed) Error Stop 'Initial AVBMC test energy overlaps'
+      Call calc_single_particle_energy(1, trial, trial_energy, failed)
+      If (failed) Error Stop 'Trial AVBMC test energy overlaps'
+      If (Any(r(0:2) /= old)) Error Stop 'AVBMC trial did not restore position'
+      original_total = en_tot
+      r(0:1) = Modulo(trial(1:2),1.0_wp)
+      Call System_energy(failed)
+      If (failed) Error Stop 'Full-system AVBMC test energy overlaps'
+      whole_delta = en_tot-original_total
+      linked_delta = Real(trial_energy,dkind)-old_energy
+      If (Abs(whole_delta-linked_delta) > 16*Epsilon(1.0_wp)*Max(1.0_dkind,Abs(whole_delta))) &
+         Error Stop 'AVBMC linked trial energy disagrees with full-system energy'
+      Write(*,'(A,2ES24.15)') 'AVBMC_TRIAL_ENERGY_DELTAS ', linked_delta, whole_delta
+      r(0:2) = old
+      en_tot = original_total
+   End Subroutine check_trial_energy
+
+   Subroutine check_occupancy()
+      Integer :: cell_id, loc, slot, atom, visits(0:natoms-1)
+
+      If (Nl_Cell(2) /= 1 .Or. W(2) /= Lz_2d .Or. Nset_Cell /= 4) Error Stop 'Invalid planar grid'
+      visits = 0
+      Do cell_id = 0, Ntot_Cell-1
+         Do slot = 0, Nat_Cell(cell_id)-1
+            loc = cell_id*Nat_Cell_Max+slot
+            atom = List_Cell(2*loc)
+            visits(atom) = visits(atom)+1
+            If (particle_cell_xy(r(atom*ndim:atom*ndim+1)) /= cell_id) Error Stop 'Particle in wrong xy cell'
+            If (Sphere_Cell(loc*(ndim+4)+2) /= 0.0_wp) Error Stop 'Nonzero cell-relative z'
+         End Do
+      End Do
+      If (Any(visits /= 1) .Or. Any(r(2::3) /= z_scaled_2d)) Error Stop 'Invalid planar particle membership'
+   End Subroutine check_occupancy
+
+   Subroutine check_topology()
+      Use potential, Only: sigma_LJ
+      Integer, Parameter :: grids(2,5) = Reshape([4,4,6,6,6,8,10,12,64,64],[2,5])
+      Integer :: g, nx, ny, cell_id, ix, iy, iz, rank, peer, set_id, slot, n, peer_cell, back
+      Integer :: atom, neighbor, count_row, mask(7), locations(7), row(7)
+      Integer, External :: icell
+      Real(wp) :: dr(2), moved(3), old(3), physical(2,7)
+      Real(wp), Parameter :: cutoff = 0.8_wp
+      Logical :: expected(7), found(7)
+      Type(avbmc_graph) :: graph, proposed, wide
+
+      natoms = 7
+      Allocate(r(0:ndim*natoms-1), itype(0:natoms-1), q(0:4*natoms-1), sigma_LJ(0:0))
+      q = 0.0_wp
+      q(0::4) = 1.0_wp
+      itype = 0
+      sigma_LJ = 1.0_wp
+      NCell_max = Maxval(Product(grids,dim=1))
+      hmax = 0.03_wp
+      Ecpu_check = .True.
+      If (minPts /= 5) Error Stop 'Wrong default DBSCAN minPts'
+      mask = 1
+      mask(6) = 0
+      Allocate(graph%count(natoms), graph%offset(natoms))
+
+      Do g = 1, Size(grids,2)
+         nx = grids(1,g)
+         ny = grids(2,g)
+         Box = [2.0_wp*nx, 1.5_wp*ny, Lz_2d]
+         h = 0.0_wp
+         h(0) = Box(0)
+         h(4) = Box(1)
+         h(8) = Lz_2d
+         physical(:,1) = [0.12_wp,0.18_wp]
+         physical(:,2) = [Box(0)-0.17_wp,0.21_wp]
+         physical(:,3) = [Box(0)-0.23_wp,Box(1)-0.15_wp]
+         physical(:,4) = [0.11_wp,Box(1)-0.24_wp]
+         physical(:,5) = [1.98_wp,1.48_wp]
+         physical(:,6) = [2.06_wp,1.58_wp]
+         physical(:,7) = [2.41_wp,1.67_wp]
+         r(0::3) = physical(1,:)/Box(0)
+         r(1::3) = physical(2,:)/Box(1)
+         r(2::3) = 0.2_wp
+         Call Update_checkerboard([nx,ny,1])
+         Call check_occupancy()
+         If (Size(Map_Cell) /= Ntot_Cell*8 .Or. Size(DR_Cell) /= Ntot_Cell*8*3) Error Stop 'Wrong map dimensions'
+
+         Do cell_id = 0, Ntot_Cell-1
+            Call Get_Cell_Indices(cell_id,ix,iy,iz)
+            If (iz /= 0 .Or. icell(ix-nx,iy+ny,iz) /= cell_id) Error Stop 'Invalid wrapped index'
+            Do n = 0, nnb_cell-1
+               slot = cell_id*nnb_cell+n
+               peer_cell = Map_Cell(slot)
+               Call Get_Cell_Indices(peer_cell, ix,iy,iz)
+               dr = [ix-Mod(cell_id,nx),iy-cell_id/nx]*W_RU(0:1)
+               dr = dr-Anint(dr)
+               If (Maxval(Abs(dr-DR_Cell(slot*ndim:slot*ndim+1))) > 8*Epsilon(1.0_wp)) &
+                  Error Stop 'Wrong neighbor displacement'
+               Do back = peer_cell*nnb_cell, (peer_cell+1)*nnb_cell-1
+                  If (Map_Cell(back) /= cell_id) Cycle
+                  If (Any(DR_Cell(back*ndim:back*ndim+2) /= -DR_Cell(slot*ndim:slot*ndim+2))) &
+                     Error Stop 'Reverse displacement mismatch'
+               End Do
+            End Do
+         End Do
+         Do set_id = 1, Nset_Cell
+            Do rank = 0, Nsubset_Cell-1
+               peer = swap_partner_rank(rank,nx/2,ny/2)
+               If (peer < 0 .Or. peer >= Nsubset_Cell) Error Stop 'Swap partner outside set'
+               If (swap_partner_rank(peer,nx/2,ny/2) /= rank) Error Stop 'Overlapping swap pairing'
+               cell_id = List_CB((set_id-1)*Nsubset_Cell+rank)
+               peer_cell = List_CB((set_id-1)*Nsubset_Cell+peer)
+               If (Any(Map_Cell(cell_id*nnb_cell:(cell_id+1)*nnb_cell-1) == peer_cell)) &
+                  Error Stop 'Swap partner is a neighbor'
+            End Do
+         End Do
+
+         Do cell_id = 0, Ntot_Cell-1
+            Do slot = 0, Nat_Cell(cell_id)-1
+               rank = cell_id*Nat_Cell_Max+slot
+               locations(List_Cell(2*rank)+1) = rank
+               ! Verify the shared host/device row builder ignores the storage z slot.
+               Sphere_Cell(rank*(ndim+4)+2) = Real(rank+1,wp)
+            End Do
+         End Do
+         If (Allocated(graph%adj)) Deallocate(graph%adj)
+         Allocate(graph%adj(0))
+         Do atom = 1, natoms
+            count_row = cluster_cell_row(atom, locations(atom), Nat_Cell_Max, Sphere_Cell, List_Cell, &
+                                        Nat_Cell, Map_Cell, DR_Cell, mask, Box(0), Box(1), cutoff**2, .True., row)
+            If (count_row /= cluster_cell_row(atom, locations(atom), Nat_Cell_Max, Sphere_Cell, List_Cell, &
+                                              Nat_Cell, Map_Cell, DR_Cell, mask, Box(0), Box(1), cutoff**2, .False., row)) &
+               Error Stop 'Cluster count/fill disagreement'
+            found = .False.
+            found(row(1:count_row)) = .True.
+            Do neighbor = 1, natoms
+               dr = (physical(:,neighbor)-physical(:,atom))/Box(0:1)
+               expected(neighbor) = atom /= neighbor .And. mask(neighbor)*mask(atom) /= 0 .And. &
+                                    Sum(((dr-Anint(dr))*Box(0:1))**2) < cutoff**2
+            End Do
+            If (Any(expected .Neqv. found) .Or. Count(found) /= count_row) Error Stop 'Incorrect xy cluster row'
+            graph%count(atom) = count_row
+            graph%offset(atom) = Size(graph%adj)+1
+            graph%adj = [graph%adj, row(1:count_row)]
+         End Do
+
+         old = r(0:2)
+         moved = [2.2_wp/Box(0),1.5_wp/Box(1),z_scaled_2d]
+         Call avbmc_relocate_graph(graph, proposed, 1, moved, r, Box, mask, cutoff, 0, 0, 2, 1, 1)
+         found = .False.
+         found(proposed%adj(1:proposed%count(1))) = .True.
+         If (proposed%count(1) /= 2 .Or. .Not. (found(5) .And. found(7))) Error Stop 'Wrong AVBMC linked relocation'
+         moved = [1.98_wp/Box(0),3.02_wp/Box(1),z_scaled_2d]
+         Call avbmc_relocate_graph(graph, wide, 1, moved, r, Box, mask, 1.6_wp, 0, 0, 2, 1, 1)
+         found = .False.
+         found(wide%adj(1:wide%count(1))) = .True.
+         If (wide%count(1) /= 2 .Or. .Not. (found(5) .And. found(7))) Error Stop 'Wrong AVBMC wide-cutoff relocation'
+         Call repopulate_checkerboard_cells()
+         Call update_single_particle_cell(1, old, moved)
+         Call Convert_CB_RU()
+         Call check_occupancy()
+         If (Maxval(Abs(moved-r(0:2))) > 8*Epsilon(1.0_wp)) Error Stop 'AVBMC coordinates changed on rebuild'
+         Write(*,'(I0,A,I0,A,I0,A,I0,A)') nx, ' x ', ny, ' passed, ', nnb_cell, ' neighbor cells, ', Nset_Cell, ' sets'
+      End Do
+   End Subroutine check_topology
+
+End Program host_checks

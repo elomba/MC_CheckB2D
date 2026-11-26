@@ -1,0 +1,17 @@
+{
+  "status": "passed",
+  "SSP HMC": "rejected with the planar rigid-body diagnostic",
+  "2D MD": {
+    "steps": 20,
+    "max |z|": 0,
+    "max |vz|": 0,
+    "atoms": 64,
+    "initial kinetic energy": 70.67906305587033,
+    "Maxwell kinetic energy mean and SD": [
+      64,
+      8
+    ],
+    "delta H": 0.0003822094119385611,
+    "single-trajectory Metropolis probability": 0.9996178636207739
+  }
+}

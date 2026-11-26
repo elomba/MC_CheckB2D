@@ -1,0 +1,27 @@
+{
+  "status": "passed",
+  "HS2D": {
+    "atoms": 64,
+    "checkerboard": [
+      12,
+      12,
+      4
+    ]
+  },
+  "LJ2D": {
+    "atoms": 64,
+    "checkerboard": [
+      4,
+      4,
+      4
+    ]
+  },
+  "TABLE2D": {
+    "atoms": 64,
+    "checkerboard": [
+      4,
+      4,
+      4
+    ]
+  }
+}

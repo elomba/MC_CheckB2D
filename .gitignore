@@ -1,4 +1,6 @@
 src/build/
-bin/MCCB-gpu-*
+/bin/
+/bin_dev/
+/test_cases/*/work/
 *.o
 *.mod

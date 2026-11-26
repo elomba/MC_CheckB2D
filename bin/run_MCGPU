@@ -5,7 +5,9 @@
 export PATH="/opt/nvidia/hpc_sdk/Linux_x86_64/2025/compilers/bin:$PATH"
 
 # 2. Configure LD_LIBRARY_PATH for the libraries
-export LD_LIBRARY_PATH="$HOME/lammps/build:$HOME/lammps_latest/build:/usr/local/netcdf-nv/lib/:/opt/nvidia/hpc_sdk/Linux_x86_64/2025/compilers/lib:$LD_LIBRARY_PATH"
+export LD_LIBRARY_PATH="$HOME/lammps_previous/build:/usr/local/netcdf-nv/lib/:/opt/nvidia/hpc_sdk/Linux_x86_64/2025/compilers/lib:$LD_LIBRARY_PATH"
 
 # 3. Launch MCCB-gpu directly
-exec $HOME/MC_Checkerboard/bin/MCCB-gpu "$@"
+launcher="$HOME/MC_CheckB2D/bin/MCCB-gpu"
+[ -x "$launcher" ] || launcher="$launcher-v3"
+exec "$launcher" "$@"

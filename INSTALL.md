@@ -1,6 +1,6 @@
-# Installation Guide for MC_Checkerboard
+# Installation Guide for MC_CheckB2D
 
-This guide provides step-by-step instructions for installing and building **`MC_Checkerboard`**, a high-performance, GPU-accelerated Monte Carlo simulation suite written in CUDA Fortran.
+This guide provides step-by-step instructions for installing and building **`MC_CheckB2D`**, a high-performance, GPU-accelerated Monte Carlo simulation suite written in CUDA Fortran. The planar checkerboard uses eight neighbor cells and four xy parity sets. The input and trajectory files retain three coordinates.
 
 ---
 
@@ -18,7 +18,7 @@ This guide provides step-by-step instructions for installing and building **`MC_
   - `cuRAND` random number generator runtime library
   - MPI compiler wrapper (OpenMPI / HPC-X)
 - **NetCDF-Fortran & NetCDF-C**: Version 4.5+ (required for compressed binary `.nc` trajectory output).
-- **LAMMPS (Optional / Recommended)**: Built as a shared library (`liblammps.so`) with the Fortran 2003 wrapper (`lammps.f90`), required for **Hybrid Monte Carlo (HMC)** moves (`model = 'TABLE'` and `'SSP'`).
+- **LAMMPS**: Build and link the shared library (`liblammps.so`) and Fortran wrapper (`lammps.f90`). TABLE uses this library for Hybrid Monte Carlo.
 - **FFTW3 (Optional)**: Required if using supplemental structural analysis or patch orientation tools.
 
 ---
@@ -59,60 +59,55 @@ export LD_LIBRARY_PATH=$NETCDFLIB:$LD_LIBRARY_PATH
 
 ---
 
-## 3. Building LAMMPS for Hybrid Monte Carlo (Optional)
+## 3. Building LAMMPS
 
-If you plan to use **Hybrid Monte Carlo (HMC)** trial moves (`lammps = .true.`), you must have a local installation of LAMMPS built as a shared library with its Fortran interface:
+Use a LAMMPS release with a Fortran wrapper compatible with the installed NVHPC compiler. The local tested stack uses the July 2026 installation at `$HOME/lammps_previous`. Supply a compatible source checkout before following these build commands.
 
 ```bash
-# 1. Clone LAMMPS repository
-git clone -b release https://github.com/lammps/lammps.git ~/lammps_latest
-cd ~/lammps_latest
+cd "$HOME/lammps_previous"
 
 # 2. Configure and build shared library
 mkdir -p build && cd build
 cmake ../cmake \
   -D BUILD_SHARED_LIBS=yes \
-  -D PKG_MOLECULE=yes \
-  -D PKG_RIGID=yes \
   -D PKG_GPU=yes \
   -D GPU_API=cuda \
-  -D CMAKE_INSTALL_PREFIX=$HOME/lammps_latest
+  -D CMAKE_INSTALL_PREFIX=$HOME/lammps_previous
 
 make -j4
 
 # 3. Add LAMMPS shared library to your runtime loader path
-export LD_LIBRARY_PATH=$HOME/lammps_latest/build:$LD_LIBRARY_PATH
+export LD_LIBRARY_PATH=$HOME/lammps_previous/build:$LD_LIBRARY_PATH
 ```
 
-> **Note:** The `Makefile` in `MC_Checkerboard/src` defaults to looking for LAMMPS at `$(HOME)/lammps_latest`. If your LAMMPS installation resides elsewhere, set the `LAMMPS_DIR` environment variable before compiling:
+> **Note:** The `Makefile` in `MC_CheckB2D/src` defaults to looking for LAMMPS at `$(HOME)/lammps_previous`. If your LAMMPS installation resides elsewhere, set the `LAMMPS_DIR` environment variable before compiling:
 > ```bash
 > export LAMMPS_DIR=/path/to/your/lammps
 > ```
 
 ---
 
-## 4. Compiling `MC_Checkerboard`
+## 4. Compiling `MC_CheckB2D`
 
-1. Clone the `MC_Checkerboard` repository:
+1. Open the working copy.
    ```bash
-   git clone https://github.com/adpozuelo/MC_Checkerboard.git
-   cd MC_Checkerboard
+   cd "$HOME/MC_CheckB2D"
    ```
 
 2. Enter the source directory and compile:
    ```bash
    cd src
    make clean
-   make -j4
+   make v3 -j8 LAMMPS_DIR="$HOME/lammps_previous"
    ```
 
 3. Upon successful compilation, the executable is created in the `bin/` directory:
    ```
-   ../bin/MCCB-gpu
+   ../bin/MCCB-gpu-v3
    ```
    `make` builds `MCCB-gpu-v3` (AVX2) and `MCCB-gpu-v4` (AVX-512) in `bin/`.
    `MCCB-gpu` is a launcher that selects the supported binary on the current node; `mc_gpu.exe` links to it.
-   Use `make v3` or `make v4` to build just one architecture.
+   Use `make v3` or `make v4` to build just one architecture. To keep an existing executable available during testing, pass a separate destination such as `BINDIR="$HOME/MC_CheckB2D/bin_dev"`.
    The Makefile compiles `lammps.f90` separately in `src/build/v3` and `src/build/v4`.
 
 ### Makefile Configuration Variables
@@ -122,7 +117,7 @@ The build system in `src/Makefile` automatically discovers standard module paths
 | Variable | Description | Default |
 | :--- | :--- | :--- |
 | `FC` | Fortran compiler | `nvfortran` |
-| `LAMMPS_DIR` | Root directory of LAMMPS source/build | `$(HOME)/lammps_latest` |
+| `LAMMPS_DIR` | Root directory of LAMMPS source/build | `$(HOME)/lammps_previous` |
 | `LAMMPSINC` | Path to LAMMPS Fortran source (`lammps.f90`); command line only | `$(LAMMPS_DIR)/fortran` |
 | `LAMMPSLIB` | Path to `liblammps.so`; command line only | `$(LAMMPS_DIR)/build` |
 | `NETCDFINC` | NetCDF header/module include directory | Auto-detected from `$EBROOTNETCDFMINFORTRAN` |
@@ -145,8 +140,9 @@ To verify that the executable was built correctly and can access the GPU:
 ### 5.1 Interactive Verification (on a GPU node or workstation)
 
 ```bash
-cd ../examples/HS
-../../bin/MCCB-gpu datos.nml 0
+export LD_LIBRARY_PATH="$HOME/lammps_previous/build:/usr/local/netcdf-nv/lib:${LD_LIBRARY_PATH:-}"
+cd ../examples/HS2D
+../../bin/MCCB-gpu-v3 datos.nml 0
 ```
 
 Expected terminal output:
@@ -179,11 +175,11 @@ module load netCDF/4.9.2-NVHPC-25.3-CUDA-12.8.0
 module load netCDF-Fortran/4.6.1-NVHPC-25.3-CUDA-12.8.0
 
 # Set runtime library paths
-export LD_LIBRARY_PATH=$HOME/lammps_latest/build:$LD_LIBRARY_PATH
+export LD_LIBRARY_PATH=$HOME/lammps_previous/build:$LD_LIBRARY_PATH
 
 # Run test case
-cd /path/to/MC_Checkerboard/examples/HS
-../../bin/MCCB-gpu datos.nml 0
+cd /path/to/MC_CheckB2D/examples/HS2D
+../../bin/MCCB-gpu-v3 datos.nml 0
 ```
 
 Submit with:
@@ -199,7 +195,7 @@ sbatch submit_test.sh
 **Cause**: The dynamic linker cannot find `liblammps.so` at runtime.  
 **Solution**: Ensure the path to your LAMMPS build directory is present in `LD_LIBRARY_PATH`:
 ```bash
-export LD_LIBRARY_PATH=$HOME/lammps_latest/build:$LD_LIBRARY_PATH
+export LD_LIBRARY_PATH=$HOME/lammps_previous/build:$LD_LIBRARY_PATH
 ```
 Alternatively, check that the `-Wl,-rpath,...` flag in `src/Makefile` points to the correct directory.
 

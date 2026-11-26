@@ -1,0 +1,8 @@
+make: Entering directory '/home/elomba/MC_CheckB2D/src'
+make ARCH=v3 build-bin
+make[1]: Entering directory '/home/elomba/MC_CheckB2D/src'
+nvfortran -c -O3 -tp=x86-64-v3 -gpu=cc75,cc86,cc89,cc90,cc120 -cudalib=curand -module build/v3 -Ibuild/v3 -I/usr/local/netcdf-nv/include -I/opt/nvidia/hpc_sdk/Linux_x86_64/2025/compilers/include -I/usr/include -I/home/elomba/lammps_previous/fortran Read_input_data_nml.cuf -o build/v3/Read_input_data_nml.o
+nvfortran -c -O3 -tp=x86-64-v3 -gpu=cc75,cc86,cc89,cc90,cc120 -cudalib=curand -module build/v3 -Ibuild/v3 -I/usr/local/netcdf-nv/include -I/opt/nvidia/hpc_sdk/Linux_x86_64/2025/compilers/include -I/usr/include -I/home/elomba/lammps_previous/fortran Main.cuf -o build/v3/Main.o
+nvfortran -cuda -gpu=cc75,cc86,cc89,cc90,cc120 -cudalib=curand -tp=x86-64-v3 -Wl,--disable-new-dtags -Wl,-rpath,/home/elomba/lammps_previous/build -Wl,-rpath,/usr/local/netcdf-nv/lib/ -Wl,-rpath,/usr/local/netcdf-nv/lib -Wl,-rpath,/lib  -o ../bin/MCCB-gpu-v3 build/v3/Definitions.o build/v3/potential_functions.o build/v3/Read_input_data_nml.o build/v3/Tools.o build/v3/Subsweep_Energy_CUDA.o build/v3/InitializeCheckerboard.o build/v3/MCsweep_Checkerboard.o build/v3/Shift_Cells.o build/v3/CB_system_energy_gpu.o build/v3/energy.o build/v3/Volume_move.o build/v3/UpdateCheckerboard.o build/v3/netcdf_trajectory.o build/v3/mod_avbmc.o build/v3/mod_clusters.o build/v3/lammps_hmc_wrapper.o build/v3/Main.o build/v3/lammps.o -L/usr/local/netcdf-nv/lib/ -L/usr/local/netcdf-nv/lib -L/lib -L/opt/nvidia/hpc_sdk/Linux_x86_64/2025/compilers/lib  -L/home/elomba/lammps_previous/build -llammps -lnetcdff -lnetcdf
+make[1]: Leaving directory '/home/elomba/MC_CheckB2D/src'
+make: Leaving directory '/home/elomba/MC_CheckB2D/src'

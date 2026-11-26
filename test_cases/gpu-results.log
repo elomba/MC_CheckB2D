@@ -1,0 +1,8 @@
+io {"status": "blocked", "nonplanar": "rejected at |delta z| = 0.01", "detail": "io/work/standard, io/work/wide"}
+lj_lammps {"status": "blocked", "detail": "lj_lammps/work/mc_0.3, lj_lammps/work/mc_0.6, lj_lammps/work/mc_npt"}
+hard_disks {"status": "blocked", "detail": "hard_disks/work/nvt_0.1, hard_disks/work/nvt_0.3, hard_disks/work/npt_0.3, hard_disks/work/nvt_0.5, hard_disks/work/npt_0.5, hard_disks/work/binary"}
+gr {"status": "blocked", "detail": "hard_disks/work/nvt_0.1"}
+avbmc {"status": "blocked", "detail": "avbmc/work/off, avbmc/work/on"}
+hmc {"status": "blocked", "detail": "hmc/work/off, hmc/work/on"}
+swap {"status": "blocked", "detail": "swap/work/off, swap/work/on"}
+examples {"status": "blocked", "detail": "examples/work/HS2D, examples/work/LJ2D, examples/work/TABLE2D"}

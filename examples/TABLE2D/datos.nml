@@ -1,0 +1,25 @@
+&Control_Params
+  istep_ini=0, istep_fin=100, Neq=20, Nmove=8,
+  Nsave=10, Ndump=50, Nrestart=120, Npart_types=1,
+  data_file='data.atoms', Ecpu_check=.false., imovie=.true., traj_format='plain',
+  lammps=.true., avbmc=.false.,
+  ncluster=0, rcl=1.5, avbmc_rbind=1.5,
+  avbmc_k_trials=8, avbmc_max_trials=5, n_avbmc=10
+/
+&MC_Params
+  hmax=0.04437059837324712, omax=0.5, vmax=27.04493615131253, 0.5, 0.0, displ_update=.false.,
+  temp0=1.0, temp1=1.0, npt=.false.,
+  Nvolf=1, iscale=0, pres=0.0,
+  seed=345, swap_moves=.false., Nswap=1, Nswapf=1
+/
+&Potential_Params
+  model='TABLE', rangepp=2.5, table_file_mc='pot'
+/
+&Lammps_Params
+  hmc_freq=5, Nmd=20, timestep=0.002,
+  thermo_freq=20, use_gpu=.false., table_file_lammps='pot'
+/
+--- LJ SIGMA MATRIX ---
+ 1.000
+--- LJ EPSILON MATRIX ---
+ 1.000

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## 2D port
+
+- Use eight xy neighbor cells and four checkerboard sets with one compatibility cell along z. Preserve the three-coordinate layout and fixed z bounds of -0.5 to 0.5.
+- Use planar distances for DBSCAN and AVBMC graph updates. The default DBSCAN core threshold is five points, including the center particle.
+- Use area in NpT, reduced 2D virial pressure, annulus-normalized hard-disk contact pressure, and disk AVBMC proposals.
+- Run TABLE HMC in LAMMPS with two Maxwell velocity components and `fix enforce2d`. Add planar HS, LJ, and TABLE examples and acceptance scripts.
+
 ## [2.9.2] - 2026-11-26
 
 ### Fixed

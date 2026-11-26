@@ -348,23 +348,23 @@ Subroutine Accumulate_HS_Virial_Histogram()
    Implicit None
 
    Integer, Parameter :: Nbins = 10
-   Real(wp), Parameter :: shell_frac = 0.0025_wp
+   Real(dkind), Parameter :: shell_frac = 0.0025_dkind
 
    Integer :: i, j, ti, tj, a, b, pidx, k, npairs_types_tot
-   Real(wp) :: DX, DY, DZ, DXP, DYP, DZP, R12
-   Real(wp) :: sigma_ab, delta_ab, Vol
+   Real(dkind) :: dx, dy, rsq, lx, ly, sigma_ab, delta_ab, inv_area
 
    npairs_types_tot = Npart_types*(Npart_types+1)/2
    If (.not. allocated(counts_accum)) Then
       Allocate( counts_accum(0:npairs_types_tot-1, Nbins) )
-      counts_accum = 0.0_wp
-      Vol_accum = 0.0_wp
-      nsamples_virial = 0
+      counts_accum = 0.0_dkind
    End If
 
-   ! Box volume
-   Vol = h(0)*(h(4)*h(8)-h(5)*h(7)) - h(3)*(h(1)*h(8)-h(2)*h(7)) + h(6)*(h(1)*h(5)-h(2)*h(4))
-   Vol_accum = Vol_accum + Vol
+   ! Weight each shell count by 1/A for the virial average in NpT.
+   lx = Real(h(0),dkind)
+   ly = Real(h(4),dkind)
+   inv_area = 1.0_dkind / (lx*ly)
+   inv_area_sum = inv_area_sum + inv_area
+   inv_area_sq_sum = inv_area_sq_sum + inv_area**2
    nsamples_virial = nsamples_virial + 1
 
    ! Pairwise near-contact shell histogram (10 fine bins of width 0.0025*sigma)
@@ -377,18 +377,14 @@ Subroutine Accumulate_HS_Virial_Histogram()
          sigma_ab = sigma_LJ(ti*Npart_types+tj)
          delta_ab = shell_frac * sigma_ab
 
-         DX = R(j*Ndim)   - R(i*Ndim)
-         DY = R(j*Ndim+1) - R(i*Ndim+1)
-         DZ = R(j*Ndim+2) - R(i*Ndim+2)
-         DX = DX - NINT(DX); DY = DY - NINT(DY); DZ = DZ - NINT(DZ)
-         DXP = H(0)*DX + H(1)*DY + H(2)*DZ
-         DYP = H(3)*DX + H(4)*DY + H(5)*DZ
-         DZP = H(6)*DX + H(7)*DY + H(8)*DZ
-         R12 = SQRT(DXP*DXP + DYP*DYP + DZP*DZP)
+         ! Compute fine contact bins in double precision from the stored positions.
+         dx = Real(r(j*ndim),dkind) - Real(r(i*ndim),dkind)
+         dy = Real(r(j*ndim+1),dkind) - Real(r(i*ndim+1),dkind)
+         rsq = (lx*(dx-Anint(dx)))**2 + (ly*(dy-Anint(dy)))**2
 
-         If (R12 >= sigma_ab .and. R12 < sigma_ab + Nbins*delta_ab) Then
-            k = int( (R12 - sigma_ab)/delta_ab ) + 1
-            If (k >= 1 .and. k <= Nbins) counts_accum(pidx,k) = counts_accum(pidx,k) + 1.0_wp
+         If (rsq >= sigma_ab**2 .and. rsq < (sigma_ab+Nbins*delta_ab)**2) Then
+            k = Int((Sqrt(rsq)-sigma_ab)/delta_ab) + 1
+            If (k >= 1 .and. k <= Nbins) counts_accum(pidx,k) = counts_accum(pidx,k) + inv_area
          End If
       End Do
    End Do
@@ -397,9 +393,9 @@ End Subroutine Accumulate_HS_Virial_Histogram
 ! ==============================================================================
 ! CPU ROUTINE: HS_Virial_Pressure (pot_int == -1 only)
 ! DESCRIPTION: Computes time-averaged virial pressure from accumulated near-contact
-! pair histograms and box volume over the Nsave window.
+! pair histograms and inverse area over the Nsave window.
 ! ==============================================================================
-Subroutine HS_Virial_Pressure(P_HS)
+Subroutine HS_Virial_Pressure(P_HS, reset_histogram)
    Use set_precision
    Use configuration
    Use potential, Only: Npart_types, sigma_LJ
@@ -407,37 +403,37 @@ Subroutine HS_Virial_Pressure(P_HS)
    Use mod_hs_virial_accum
    Implicit None
    Real(wp), Intent(Out) :: P_HS
+   Logical, Intent(In) :: reset_histogram
 
    Integer, Parameter :: Nbins = 10
-   Real(wp), Parameter :: shell_frac = 0.0025_wp
-   Real(wp), Parameter :: pi = 3.14159265358979_wp
+   Real(dkind), Parameter :: shell_frac = 0.0025_dkind
+   Real(dkind), Parameter :: pi = Acos(-1.0_dkind)
 
    Integer :: i, ti, tj, a, b, pidx, k, npairs_type, valid_bins
-   Real(wp) :: sigma_ab, delta_ab, rin, rout, rmid, shellvol, Vol, xval, yval
-   Real(wp) :: sumx, sumy, sumxy, sumxx, slope, intercept, denom
-   Real(wp) :: g_contact, sum_term
+   Real(dkind) :: sigma_ab, delta_ab, rin, rout, rmid, shell_area, xval, yval
+   Real(dkind) :: sumx, sumy, sumxy, sumxx, intercept, denom
+   Real(dkind) :: g_contact, sum_term
    Integer, Allocatable :: Ntype(:)
-   Real(wp), Allocatable :: rho(:), counts(:,:)
+   Real(dkind) :: inv_area_mean, inv_area_sq_mean
+   Real(dkind), Allocatable :: counts(:,:)
 
    If (nsamples_virial == 0) Then
       Call Accumulate_HS_Virial_Histogram()
    End If
 
-   Vol = Vol_accum / dble(nsamples_virial)
+   inv_area_mean = inv_area_sum / nsamples_virial
+   inv_area_sq_mean = inv_area_sq_sum / nsamples_virial
 
    Allocate( Ntype(0:Npart_types-1) )
-   Allocate( rho(0:Npart_types-1) )
    Allocate( counts(0:Npart_types*(Npart_types+1)/2-1, Nbins) )
    Ntype = 0
 
-   counts = counts_accum / dble(nsamples_virial)
+   ! Convert weighted counts to radial distribution values. At fixed area
+   ! this is the usual count / ideal-gas annulus count normalization.
+   counts = counts_accum / inv_area_sq_sum
 
    Do i = 0, Natoms-1
       Ntype(itype(i)) = Ntype(itype(i)) + 1
-   End Do
-
-   Do a = 0, Npart_types-1
-      rho(a) = dble(Ntype(a)) / Vol
    End Do
 
    ! Multicomponent virial sum using time-averaged counts
@@ -461,9 +457,9 @@ Subroutine HS_Virial_Pressure(P_HS)
             rin  = sigma_ab + dble(k-1)*delta_ab
             rout = sigma_ab + dble(k)*delta_ab
             rmid = 0.5_wp*(rin+rout)
-            shellvol = (4.0_wp*pi/3.0_wp)*(rout**3 - rin**3)
+            shell_area = pi*(rout**2 - rin**2)
             If (npairs_type > 0) Then
-               g_contact = counts(pidx,k) / (dble(npairs_type)*shellvol/Vol)
+               g_contact = counts(pidx,k) / (dble(npairs_type)*shell_area)
             Else
                g_contact = 0.0_wp
             End If
@@ -481,7 +477,7 @@ Subroutine HS_Virial_Pressure(P_HS)
 
          If (valid_bins >= 3) Then
             denom = dble(valid_bins)*sumxx - sumx*sumx
-            If (abs(denom) > 1.0e-12_wp) Then
+            If (abs(denom) > 1.0e-12_dkind) Then
                intercept = (sumy*sumxx - sumx*sumxy) / denom
                g_contact = exp(intercept)
             Else
@@ -494,9 +490,9 @@ Subroutine HS_Virial_Pressure(P_HS)
                rin  = sigma_ab + dble(k-1)*delta_ab
                rout = sigma_ab + dble(k)*delta_ab
                rmid = 0.5_wp*(rin+rout)
-               shellvol = (4.0_wp*pi/3.0_wp)*(rout**3 - rin**3)
+               shell_area = pi*(rout**2 - rin**2)
                If (npairs_type > 0) Then
-                  g_contact = counts(pidx,k) / (dble(npairs_type)*shellvol/Vol)
+                  g_contact = counts(pidx,k) / (dble(npairs_type)*shell_area)
                Else
                   g_contact = 0.0_wp
                End If
@@ -507,7 +503,7 @@ Subroutine HS_Virial_Pressure(P_HS)
                sumxx = sumxx + xval*xval
             End Do
             denom = dble(Nbins)*sumxx - sumx*sumx
-            If (abs(denom) > 1.0e-12_wp) Then
+            If (abs(denom) > 1.0e-12_dkind) Then
                intercept = (sumy*sumxx - sumx*sumxy) / denom
                g_contact = intercept
             Else
@@ -518,21 +514,22 @@ Subroutine HS_Virial_Pressure(P_HS)
          If (g_contact < 0.0_wp) g_contact = 0.0_wp
 
          If (a == b) Then
-            sum_term = sum_term + rho(a)*rho(a)*sigma_ab**3*g_contact
+            sum_term = sum_term + Real(Ntype(a),dkind)**2*sigma_ab**2*g_contact
          Else
-            sum_term = sum_term + 2.0_wp*rho(a)*rho(b)*sigma_ab**3*g_contact
+            sum_term = sum_term + 2.0_wp*Real(Ntype(a),dkind)*Real(Ntype(b),dkind)*sigma_ab**2*g_contact
          End If
       End Do
    End Do
 
-   P_HS = (dble(Natoms)/Vol)*Temp + (2.0_wp*pi/3.0_wp)*Temp*sum_term
-
-   Deallocate(Ntype, rho, counts)
+   P_HS = Temp*(Natoms*inv_area_mean + (pi/2.0_wp)*inv_area_sq_mean*sum_term)
 
    ! Reset accumulators for next Nsave window
-   counts_accum = 0.0_wp
-   Vol_accum = 0.0_wp
-   nsamples_virial = 0
+   If (reset_histogram) Then
+      counts_accum = 0.0_dkind
+      inv_area_sum = 0.0_dkind
+      inv_area_sq_sum = 0.0_dkind
+      nsamples_virial = 0
+   End If
 End Subroutine HS_Virial_Pressure
 
 ! ==============================================================================
@@ -657,8 +654,8 @@ End Subroutine calc_swap_energy_cpu
 ! On overlap, returns is_overlap = .true. and e_total = 9.0e33.
 Subroutine calc_single_particle_energy(id_atom, r_pos, e_total, is_overlap, q_pos)
    Use set_precision
-   Use configuration, Only: r, q, ndim, Box
-   Use Cell, Only: Nat_Cell, List_Cell, Nat_cell_max, W_RU, Nl_Cell
+   Use configuration, Only: r, q, ndim, Box, z_scaled_2d
+   Use Cell, Only: Nat_Cell, List_Cell, Nat_cell_max, Map_Cell, nnb_cell, particle_cell_xy
    Use potential, Only: rangeP
    Use rundata, Only: pot_int
    Implicit None
@@ -667,54 +664,41 @@ Subroutine calc_single_particle_energy(id_atom, r_pos, e_total, is_overlap, q_po
    Real(wp), Intent(Out) :: e_total
    Logical, Intent(Out) :: is_overlap
    Real(wp), Intent(In), Optional :: q_pos(4)
-   Integer :: i_atom, j_atom, ix, iy, iz, cell_index, slot
-   Integer :: center(3), reach(3), low(3), high(3)
-   Real(wp) :: r_saved(3), q_saved(4), en_pair, dr(3), cutoff
+   Integer :: i_atom, j_atom, n, cell_index, slot, center
+   Real(wp) :: r_saved(3), q_saved(4), en_pair, dr(2), cutoff
    Logical :: ov
-   Integer, External :: icell
 
    i_atom = id_atom - 1
    r_saved = r(i_atom*ndim:i_atom*ndim+2)
    q_saved = q(i_atom*4:i_atom*4+3)
-   r(i_atom*ndim:i_atom*ndim+2) = r_pos - Floor(r_pos)
+   r(i_atom*ndim:i_atom*ndim+2) = [Modulo(r_pos(1:2),1.0_wp), z_scaled_2d]
    If (Present(q_pos)) q(i_atom*4:i_atom*4+3) = q_pos
    e_total = 0.0_wp
    is_overlap = .False.
    cutoff = Maxval(rangeP)
-   center = Min(Nl_Cell-1, Int(r(i_atom*ndim:i_atom*ndim+2)/W_RU))
-   center = Max(0,center)
-   ! A cell at index distance d can contain a particle as close as
-   ! (d-1)*cell_width. Include enough cells for the full interaction range.
-   reach = Ceiling(cutoff/(Box*W_RU))
-   low = -Min(reach,Nl_Cell/2)
-   high = Min(reach,(Nl_Cell-1)/2)
-   Do iz = low(3), high(3)
-      Do iy = low(2), high(2)
-         Do ix = low(1), high(1)
-            cell_index = icell(Modulo(center(1)+ix,Nl_Cell(0)), &
-                               Modulo(center(2)+iy,Nl_Cell(1)), &
-                               Modulo(center(3)+iz,Nl_Cell(2)))
-            Do slot = 0, Nat_Cell(cell_index)-1
-               j_atom = List_Cell(cell_index*Nat_cell_max*2+slot*2)
-               If (j_atom == i_atom) Cycle
-               dr = r(j_atom*ndim:j_atom*ndim+2)-r(i_atom*ndim:i_atom*ndim+2)
-               dr = (dr-Anint(dr))*Box
-               If (Sum(dr*dr) >= cutoff*cutoff) Cycle
-               If (pot_int == -1) Then
-                  Call ener_HS(i_atom,j_atom,en_pair,ov)
-               ElseIf (pot_int < 1) Then
-                  Call ener_LJ(i_atom,j_atom,en_pair,ov)
-               Else
-                  Call ener(i_atom,j_atom,en_pair,ov)
-               End If
-               If (ov) Then
-                  is_overlap = .True.
-                  e_total = 9.0e33_wp
-                  Goto 100
-               End If
-               e_total = e_total+en_pair
-            End Do
-         End Do
+   center = particle_cell_xy(r_pos(1:2))
+   Do n = -1, nnb_cell-1
+      cell_index = center
+      If (n >= 0) cell_index = Map_Cell(center*nnb_cell+n)
+      Do slot = 0, Nat_Cell(cell_index)-1
+         j_atom = List_Cell(cell_index*Nat_cell_max*2+slot*2)
+         If (j_atom == i_atom) Cycle
+         dr = r(j_atom*ndim:j_atom*ndim+1)-r(i_atom*ndim:i_atom*ndim+1)
+         dr = (dr-Anint(dr))*Box(0:1)
+         If (Sum(dr*dr) >= cutoff*cutoff) Cycle
+         If (pot_int == -1) Then
+            Call ener_HS(i_atom,j_atom,en_pair,ov)
+         ElseIf (pot_int < 1) Then
+            Call ener_LJ(i_atom,j_atom,en_pair,ov)
+         Else
+            Call ener(i_atom,j_atom,en_pair,ov)
+         End If
+         If (ov) Then
+            is_overlap = .True.
+            e_total = 9.0e33_wp
+            Goto 100
+         End If
+         e_total = e_total+en_pair
       End Do
    End Do
 100 Continue
@@ -750,11 +734,7 @@ Subroutine compute_virial_cpu(W_tot, P_vir)
    a = 1000.0_wp; pi = acos(-1.0_wp); dospi = 2.0_wp*pi
    W_tot = 0.0_wp
 
-   If (Ndim == 2) Then
-      Vol = h(0)*h(3) - h(1)*h(2)
-   Else
-      Vol = h(0)*(h(4)*h(8)-h(5)*h(7)) - h(3)*(h(1)*h(8)-h(2)*h(7)) + h(6)*(h(1)*h(5)-h(2)*h(4))
-   End If
+   Vol = box_area(h)
 
    Do i = 0, Natoms - 2
       ti = itype(i)
@@ -865,7 +845,7 @@ Subroutine compute_virial_cpu(W_tot, P_vir)
    If (Ndim == 2) Then
       P_vir = (real(Natoms, wp)*Temp + W_tot / 2.0_wp) / Vol
    Else
-      P_vir = (real(Natoms, wp)*Temp + W_tot / 3.0_wp) / Vol
+      P_vir = (real(Natoms, wp)*Temp + W_tot / ndim_phys) / Vol
    End If
 End Subroutine compute_virial_cpu
 

@@ -1,5 +1,5 @@
 # ==============================================================================
-# Makefile for MC_Checkerboard
+# Makefile for MC_CheckB2D
 # ==============================================================================
 # Targets:
 #   make          build both host-architecture binaries + launcher (default)
@@ -14,14 +14,14 @@
 #   NVBIN / NVINCLUDE / NVLIBS : nvfortran bin, include and lib directories
 #   NETCDFINC / NETCDFLIB / NETCDF_C_LIB / HDF5LIB : NetCDF(-Fortran)/HDF5 paths
 #                                (default on Ladon: /usr/local/modules/x64_<arch>/...)
-#   LAMMPS_DIR (~/lammps_latest) : LAMMPS root (LAMMPSINC/LAMMPSLIB derive from it;
-#                                env values are ignored, override on the command line)
+#   LAMMPS_DIR (~/lammps_previous) : LAMMPS root (LAMMPSINC/LAMMPSLIB derive from it)
 #   FFTWINC / FFTWLIB          : FFTW3 include/lib (optional)
 # Library paths are embedded as DT_RPATH (--disable-new-dtags), so a module
 # LD_LIBRARY_PATH for the other architecture cannot override them.
 # ==============================================================================
 .DEFAULT_GOAL := all
-LAMMPS_DIR ?= $(HOME)/lammps_latest
+# Use the LAMMPS Fortran wrapper compatible with the local NVHPC build.
+LAMMPS_DIR ?= $(HOME)/lammps_previous
 LAMMPSINC = $(LAMMPS_DIR)/fortran
 LAMMPSLIB = $(LAMMPS_DIR)/build
 NVHPC_ROOT ?= $(firstword $(wildcard /usr/local/modules/x64_v4/software/NVHPC/25.3-CUDA-12.8.0/Linux_x86_64/25.3 /opt/nvidia/hpc_sdk/Linux_x86_64/2025 /opt/nvidia/hpc_sdk/Linux_x86_64/25.9 /opt/nvidia/hpc_sdk/Linux_x86_64/current))

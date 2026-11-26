@@ -42,7 +42,10 @@ MODULE  configuration
    use set_precision
    implicit none
 
-   Integer, Parameter :: ndim=3                ! Number of spatial dimensions (3D)
+   Integer, Parameter :: ndim = 3              ! Embedded storage and file dimensions
+   Integer, Parameter :: ndim_phys = 2         ! Particle motion and thermodynamics
+   Integer, Parameter :: Nz_cells = 1          ! Compatibility extent of the planar grid
+   Real(wp), Parameter :: Lz_2d = 1.0_wp, z_scaled_2d = 0.5_wp
    Integer            :: ntypes, natoms        ! Number of particle types and total particles
 
    Integer, Allocatable                :: itype(:)  ! Particle type for each atom
@@ -53,6 +56,12 @@ MODULE  configuration
    Real(wp), Dimension(0:ndim-1)       :: Box, Bangles ! Box dimensions and angles
 
    contains
+   Pure Function box_area(matrix) Result(area)
+      Real(wp), Intent(In) :: matrix(0:ndim*ndim-1)
+      Real(wp) :: area
+      area = matrix(0)*matrix(4) - matrix(1)*matrix(3)
+   End Function box_area
+
    subroutine configuration_dealloc()
       if (allocated(itype)) deallocate(itype)
       if (allocated(r)) deallocate(r)
@@ -80,6 +89,7 @@ END MODULE configuration
 ! ==============================================================================
 MODULE rundata
    use set_precision
+   use configuration, only: ndim_phys
    implicit none
     Integer :: istep_ini,istep_fin                      ! Initial and final MC step numbers
     Logical :: lammps = .false.                         ! Master flag for hybrid LAMMPS moves (.false. by default)
@@ -99,7 +109,7 @@ MODULE rundata
    Real(wp) :: temp, temp0, temp1, rate, beta          ! Temperature parameters and inverse temperature
    Real(wp) :: DeltaT                                  ! Temperature increment for annealing
    Real(wp) :: omax, hmax                              ! Max rotation angle and translation distance
-   Real(wp) :: vmax(0:2), pres                         ! Max volume change and pressure (NpT)
+   Real(wp) :: vmax(0:2), pres                         ! Area/edge proposal widths and reduced 2D pressure (NpT)
    Logical  :: imovie, displ_update, npt               ! Movie output, adaptive displacement, NpT flag
    Character*10 :: traj_format                         ! Trajectory format: 'plain', 'netcdf', or 'both'
    Character*32 :: model                               ! Model name: HS, LJ, LJG, SSP
@@ -110,7 +120,7 @@ MODULE rundata
    Logical :: Ecpu_check=.false.                       ! If .true. Energies a twice computed in the CPU for checking
    Character(len=256) :: data_file = 'data.atoms'      ! Configuration file name
    Real(wp) :: rcl = 1.8_wp                            ! Cutoff distance for clustering
-   Integer :: minPts = 3                               ! Min points for core nodes in DBSCAN
+   Integer :: minPts = 2*ndim_phys+1                               ! Min points for core nodes in DBSCAN
    Real(wp) :: asym_threshold = 0.5_wp                 ! Geometric asymmetry threshold for border points
    Integer :: ncluster = 0                             ! Cluster analysis periodicity (0 = disabled)
    Integer :: cluster_types(10) = -1                   ! Site types to include in cluster search
@@ -328,18 +338,17 @@ END MODULE utils
 MODULE Cell 
 
    use set_precision
-   use configuration , only :  ndim
+   use configuration, only: ndim, ndim_phys, Nz_cells
    Implicit None
    Integer                               :: Ntot_Cell, Nat_Cell_Max, NCell_max  ! Total cells, max atoms/cell, max cells allowed
    Integer, Dimension(0:ndim-1)          :: Nl_Cell                             ! Number of cells along x,y,z directions
-   Integer                               :: Nset_Cell, Nsubset_Cell             ! Checkerboard sets and cells per set
+   Integer, Parameter :: nnb_cell = 3**ndim_phys-1, Nset_Cell = 2**ndim_phys
+   Integer                               :: Nsubset_Cell                       ! Cells per checkerboard set
    Integer, Allocatable, Dimension(:)        :: Nat_Cell                        ! Number of atoms in each cell
    Integer, Allocatable, Dimension(:)        :: List_Cell                       ! Atom indices and types in each cell
    Integer, Allocatable, Dimension(:)        :: List_CB                         ! Cell indices in each checkerboard set
-   Integer, Allocatable, Dimension(:)        :: Map_Cell                        ! Neighboring cell indices (26 neighbors)
-   Integer, Allocatable, Dimension(:,:)      :: Indx_Set                        ! Offset indices for checkerboard sets
-   real(wp),Allocatable, Dimension(:)        :: CB_Set                          ! Checkerboard set identifiers
-   real(wp),Allocatable, Dimension(:)        :: Offset_CB                       ! Cell origin offsets
+   Integer, Allocatable, Dimension(:)        :: Map_Cell                        ! Neighboring cell indices
+   Integer, Dimension(Nset_Cell,ndim_phys)    :: Indx_Set                        ! Offset indices for checkerboard sets
    real(wp),Allocatable, Dimension(:)        :: Sphere_Cell                     ! Particle data: positions and quaternions
    real(wp),Allocatable, Dimension(:)        :: DR_Cell                         ! Displacement vectors to neighbor cells
    real(wp)                                  :: W(0:ndim-1)                     ! Cell widths in real units
@@ -347,14 +356,115 @@ MODULE Cell
    real(wp)                                  :: disp_max(0:ndim-1)              ! Maximum displacement per direction
 
    contains
+   Integer Function cell_index_xy(ix, iy) Result(index)
+      Integer, Intent(In) :: ix, iy
+      index = Modulo(ix, Nl_Cell(0)) + Nl_Cell(0)*Modulo(iy, Nl_Cell(1))
+   End Function cell_index_xy
+
+   Integer Function particle_cell_xy(xy) Result(index)
+      Real(wp), Intent(In) :: xy(2)
+      Integer :: ij(2)
+      ij = Min(Nl_Cell(0:1)-1, Int(Modulo(xy,1.0_wp)/W_RU(0:1)))
+      index = cell_index_xy(ij(1), ij(2))
+   End Function particle_cell_xy
+
+   ! The same rank-to-cell mapping is used to build List_CB and launch GPU blocks.
+   Attributes(Host,Device) Integer Function checkerboard_cell(rank, nx, parity_x, parity_y) Result(index)
+      Integer, Value, Intent(In) :: rank, nx, parity_x, parity_y
+      index = 2*Mod(rank,nx/2) + parity_x + nx*(2*(rank/(nx/2)) + parity_y)
+   End Function checkerboard_cell
+
+   Attributes(Host,Device) Integer Function swap_partner_rank(rank, nx_half, ny_half) Result(partner)
+      Integer, Value, Intent(In) :: rank, nx_half, ny_half
+      Integer :: x, y
+      x = Mod(rank, nx_half)
+      y = rank/nx_half
+      ! Pair within one parity class. For odd extents, reflection gives a
+      ! disjoint matching where a half-box translation would cross parities.
+      If (Mod(nx_half,2) == 0) Then
+         x = Mod(x+nx_half/2, nx_half)
+      Else
+         x = nx_half-1-x
+      End If
+      If (Mod(ny_half,2) == 0) Then
+         y = Mod(y+ny_half/2, ny_half)
+      Else
+         y = ny_half-1-y
+      End If
+      partner = x + nx_half*y
+   End Function swap_partner_rank
+
+   Subroutine build_cell_topology(nx, ny)
+      Integer, Intent(In) :: nx, ny
+      Integer :: ix, iy, dx, dy, cell_id, slot, set_id, rank
+
+      If (Min(nx,ny) < 4 .Or. Mod(nx,2) /= 0 .Or. Mod(ny,2) /= 0) &
+         Error Stop 'Checkerboard requires an even xy grid with at least four cells per axis'
+      Nl_Cell = [nx, ny, Nz_cells]
+      Ntot_Cell = nx*ny
+      Nsubset_Cell = Ntot_Cell/Nset_Cell
+      W_RU = 1.0_dkind/Real(Nl_Cell,dkind)
+      If (Allocated(Map_Cell)) Deallocate(Map_Cell, DR_Cell, List_CB)
+      Allocate(Map_Cell(0:Ntot_Cell*nnb_cell-1), DR_Cell(0:Ntot_Cell*nnb_cell*ndim-1))
+      Allocate(List_CB(0:Ntot_Cell-1))
+
+      Do iy = 0, ny-1
+         Do ix = 0, nx-1
+            cell_id = ix + nx*iy
+            slot = cell_id*nnb_cell
+            Do dy = -1, 1
+               Do dx = -1, 1
+                  If (dx == 0 .And. dy == 0) Cycle
+                  Map_Cell(slot) = cell_index_xy(ix+dx, iy+dy)
+                  DR_Cell(slot*ndim:slot*ndim+2) = [Real(dx*W_RU(0),wp), Real(dy*W_RU(1),wp), 0.0_wp]
+                  slot = slot+1
+               End Do
+            End Do
+         End Do
+      End Do
+
+      Do set_id = 1, Nset_Cell
+         Indx_Set(set_id,:) = [(set_id-1)/2, Mod(set_id-1,2)]
+         Do rank = 0, Nsubset_Cell-1
+            List_CB((set_id-1)*Nsubset_Cell+rank) = &
+               checkerboard_cell(rank, nx, Indx_Set(set_id,1), Indx_Set(set_id,2))
+         End Do
+      End Do
+   End Subroutine build_cell_topology
+
+   Subroutine validate_cell_topology()
+      Integer :: membership(0:Ntot_Cell-1)
+      Integer :: slot, first, cell_id, neighbor, neighbor_first
+
+      membership = 0
+      Do slot = 0, Ntot_Cell-1
+         cell_id = List_CB(slot)
+         If (cell_id < 0 .Or. cell_id >= Ntot_Cell) Error Stop 'Invalid checkerboard list entry'
+         If (membership(cell_id) /= 0) Error Stop 'Cell belongs to more than one checkerboard set'
+         membership(cell_id) = slot/Nsubset_Cell+1
+      End Do
+      If (Any(membership == 0)) Error Stop 'Missing checkerboard cell'
+
+      Do cell_id = 0, Ntot_Cell-1
+         first = cell_id*nnb_cell
+         Do slot = first, first+nnb_cell-1
+            neighbor = Map_Cell(slot)
+            If (neighbor < 0 .Or. neighbor >= Ntot_Cell) Error Stop 'Invalid checkerboard neighbor'
+            If (membership(neighbor) == membership(cell_id)) Error Stop 'Checkerboard neighbors share a set'
+            If (Count(Map_Cell(first:first+nnb_cell-1) == neighbor) /= 1) Error Stop 'Duplicate checkerboard neighbor'
+            neighbor_first = neighbor*nnb_cell
+            If (.Not. Any(Map_Cell(neighbor_first:neighbor_first+nnb_cell-1) == cell_id)) &
+               Error Stop 'Asymmetric checkerboard neighbors'
+            If (DR_Cell(slot*ndim+2) /= 0.0_wp) Error Stop 'Nonplanar checkerboard displacement'
+         End Do
+      End Do
+   End Subroutine validate_cell_topology
+
    subroutine cell_dealloc()
       if (allocated(Nat_Cell)) deallocate(Nat_Cell)
       if (allocated(List_Cell)) deallocate(List_Cell)
       if (allocated(List_CB)) deallocate(List_CB)
       if (allocated(Map_Cell)) deallocate(Map_Cell)
-      if (allocated(Indx_Set)) deallocate(Indx_Set)
-      if (allocated(CB_Set)) deallocate(CB_Set)
-      if (allocated(Offset_CB)) deallocate(Offset_CB)
       if (allocated(Sphere_Cell)) deallocate(Sphere_Cell)
       if (allocated(DR_Cell)) deallocate(DR_Cell)
    end subroutine cell_dealloc
@@ -368,10 +478,13 @@ MODULE mod_hs_virial_accum
    use set_precision
    implicit none
    Integer  :: nsamples_virial = 0
-   Real(wp) :: Vol_accum = 0.0_wp
-   Real(wp), Allocatable :: counts_accum(:,:)
+   Real(dkind) :: inv_area_sum = 0.0_dkind, inv_area_sq_sum = 0.0_dkind
+   Real(dkind), Allocatable :: counts_accum(:,:)
    contains
    subroutine mod_hs_virial_accum_dealloc()
       if (allocated(counts_accum)) deallocate(counts_accum)
+      inv_area_sum = 0.0_dkind
+      inv_area_sq_sum = 0.0_dkind
+      nsamples_virial = 0
    end subroutine mod_hs_virial_accum_dealloc
 END MODULE mod_hs_virial_accum

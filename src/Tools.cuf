@@ -160,7 +160,7 @@ Subroutine Write_pdb(ener_part)
         Indx=I*Ndim
         write(el, '("C", I0)') itype(i) + 1
         el = adjustl(el)
-        write(21,'("ATOM",i7,x,A3,2x,"MOL",10x,3f8.3,2f8.4)') i+1,el,(r(Indx+J),J=0,Ndim-1),ener_part(i),ener_part(i)
+        write(21,'("ATOM",i7,x,A3,2x,"MOL",10x,3f8.3,2f8.4)') i+1,el,r(Indx),r(Indx+1),0.0_wp,ener_part(i),ener_part(i)
    EndDo
    write(21,*) "ENDMDL    "
    Close (21)
@@ -210,7 +210,7 @@ Subroutine Initialize_variables
    P_virial_sq_av=0.0_wp
    nav_count=0
    open(40,file='run-data.dat')
-   write(40, '(4x,A10, 7A17)') "# Step", "Temperature", "Density", "Volume", "Lx", "Ly", "Lz", "E_per_atom"
+   write(40, '(4x,A10, 7A17)') "# Step", "Temperature", "Density", "Area", "Lx", "Ly", "Lz", "E_per_atom"
 End Subroutine Initialize_variables
 
 
@@ -223,12 +223,8 @@ Subroutine Accumulate_averages(in_step, P_virial)
    integer, intent(in) :: in_step
    Real(wp), intent(in), optional :: P_virial
 
-   if(ndim.eq.2) then
-     vol=h(0)*h(3)-h(1)*h(2)
-   else
-     vol=h(0)*(h(4)*h(8)-h(5)*h(7))-h(3)*(h(1)*h(8) -h(2)*h(7))+h(6)*(h(1)*h(5)-h(2)*h(4))
-   endif
-   
+   vol = box_area(h)
+
    rho=natoms/vol
    If (in_step > istep_ini + Neq) Then
       nav_count = nav_count + 1
@@ -293,7 +289,7 @@ Subroutine Calculate_averages
    If (pot_int /= -1) Then
       write(*,'(A,F14.6,A,F12.6,F16.6)') '  Average energy       = ', en_av/natoms, ' ± ', en_err/natoms, en_av
    EndIf
-   write(*,'(A,F14.6,A,F12.6)') '  Average Pσ³/kT = ', P_virial_av, ' ± ', P_err
+   write(*,'(A,F14.6,A,F12.6)') '  Average pressure = ', P_virial_av, ' ± ', P_err
    print*, '  Average edge lx      = ',lx_av
    print*, '  Average edge ly      = ',ly_av
    print*, '  Average edge lz      = ',lz_av
@@ -401,7 +397,7 @@ Subroutine Write_movie(istep)
    Implicit None
    Integer :: i, Indx, J, itypei, Indxi, Indxp, Num_tot, istep
    Real(wp)   :: q0, q1, q2, q3,  R11, R12, R13, R21, R22, R23
-   Real(wp)   :: R31, R32, R33, px_ref, py_ref, pz_ref, px, py, pz
+   Real(wp)   :: px_ref, py_ref, pz_ref, px, py
    Character(len=3) :: el
    Character(len=5) :: el2
 
@@ -419,7 +415,7 @@ Subroutine Write_movie(istep)
         write(el, '("C", I0)') itype(i) + 1
         el = adjustl(el)
         
-        write(133,'(A3,5x,3F20.8,5x,i6)') el,(r(Indx+J),J=0,Ndim-1)
+        write(133,'(A3,5x,3F20.8,5x,i6)') el,r(Indx),r(Indx+1),0.0_wp
         itypei= itype(i)
         Indxi=I*4
 
@@ -433,9 +429,6 @@ Subroutine Write_movie(istep)
         R21=2.0*(q1*q2+q0*q3)
         R22=q0*q0-q1*q1+q2*q2-q3*q3
         R23=2.0*(q2*q3-q0*q1)
-        R31=2.0*(q1*q3-q0*q2)
-        R32=2.0*(q2*q3+q0*q1)
-        R33=q0*q0-q1*q1-q2*q2+q3*q3
 
         Do J=0,Nrb_sites(itypei)-1
             Indxp = Nrb_sites_max*Ndim*itypei + J*Ndim
@@ -444,11 +437,10 @@ Subroutine Write_movie(istep)
             pz_ref= PATCH( Indxp + 2 )
             px = r( Indx )    + 0.35 * ( R11*px_ref + R12*py_ref + R13*pz_ref )
             py = r( Indx +1 ) + 0.35 * ( R21*px_ref + R22*py_ref + R23*pz_ref )
-            pz = r( Indx +2 ) + 0.35 * ( R31*px_ref + R32*py_ref + R33*pz_ref )
 
             write( el2, '("P",I0,"_",I0)') itypei+1, J+1
             el2= adjustl(el2)
-            write(133,'(A5,2x,3F20.8)') el2,px,py,pz
+            write(133,'(A5,2x,3F20.8)') el2,px,py,0.0_wp
         EndDo
    End Do
 End Subroutine Write_movie

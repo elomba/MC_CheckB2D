@@ -1,0 +1,7 @@
+CUDA device paths
+ls: cannot access '/dev/nvidia*': No such file or directory
+NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver. Make sure that the latest NVIDIA driver is installed and running.
+
+
+Git index write probe
+fatal: Unable to create '/home/elomba/MC_CheckB2D/.git/index.lock': Read-only file system

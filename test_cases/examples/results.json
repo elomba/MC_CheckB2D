@@ -1,0 +1,12 @@
+{
+  "status": "passed",
+  "HS2D": {
+    "atoms": 64
+  },
+  "LJ2D": {
+    "atoms": 64
+  },
+  "TABLE2D": {
+    "atoms": 64
+  }
+}

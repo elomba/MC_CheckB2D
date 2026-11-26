@@ -55,9 +55,9 @@ CONTAINS
       If (.Not. avbmc) Return
       rbind = avbmc_rbind
       If (rbind <= 0.0_wp) rbind = 1.5_wp*rangepp
-      If (Any(rbind >= 0.5_wp*Box)) Stop 'AVBMC: rbind must be less than L/2 on every axis'
-      vbox = Product(Box)
-      vin = (4.0_wp/3.0_wp)*Acos(-1.0_wp)*rbind**3
+      If (Any(rbind >= 0.5_wp*Box(0:1))) Error Stop 'AVBMC: rbind must be less than half both xy edges'
+      vbox = Product(Box(0:1))
+      vin = Acos(-1.0_wp)*rbind**2
       vout = vbox-vin
       Allocate(targets(natoms), inside(natoms), outside(natoms))
       Allocate(weights(avbmc_k_trials), energies(avbmc_k_trials))
@@ -298,12 +298,12 @@ CONTAINS
    Subroutine avbmc_classify_graph(graph, coords, box, mask, moved, newpos)
       Use configuration, Only: natoms, ndim
       Type(avbmc_graph), Intent(InOut) :: graph
-      Real(wp), Intent(In) :: coords(:), box(0:2), newpos(3)
+      Real(wp), Intent(In) :: coords(0:), box(0:2), newpos(3)
       Integer, Intent(In) :: mask(natoms), moved
       Integer :: i, j, k, head, tail, nb
       Integer :: queue(natoms)
       Logical :: seen(natoms)
-      Real(wp) :: ri(3), rj(3), dr(3), vec(3), dist
+      Real(wp) :: ri(2), rj(2), dr(2), vec(2), dist
       If (Allocated(graph%component_size)) Deallocate(graph%component_size)
       If (Allocated(graph%asymmetry)) Deallocate(graph%asymmetry)
       Allocate(graph%component_size(natoms), graph%asymmetry(natoms))
@@ -326,15 +326,15 @@ CONTAINS
       End Do
       Do i = 1, natoms
          If (mask(i) == 0 .Or. graph%count(i) == 0) Cycle
-         ri = coords((i-1)*ndim:(i-1)*ndim+2)
-         If (i == moved) ri = newpos
+         ri = coords((i-1)*ndim:(i-1)*ndim+1)
+         If (i == moved) ri = newpos(1:2)
          vec = 0.0_wp
          Do k = graph%offset(i), graph%offset(i)+graph%count(i)-1
             j = graph%adj(k)
-            rj = coords((j-1)*ndim:(j-1)*ndim+2)
-            If (j == moved) rj = newpos
+            rj = coords((j-1)*ndim:(j-1)*ndim+1)
+            If (j == moved) rj = newpos(1:2)
             dr = rj-ri
-            dr = (dr-Anint(dr))*box(0:2)
+            dr = (dr-Anint(dr))*box(0:1)
             dist = Sqrt(Sum(dr*dr))
             If (dist > 0.0_wp) vec = vec+dr/dist
          End Do
@@ -369,9 +369,9 @@ CONTAINS
       Use configuration, Only: natoms, ndim
       Type(avbmc_graph), Intent(In) :: graph
       Integer, Intent(In) :: mask(natoms), mc_step, trial
-      Real(wp), Intent(In) :: coords(:), box(0:2), rcl
+      Real(wp), Intent(In) :: coords(0:), box(0:2), rcl
       Integer :: i, j, k, first, last, reverse_first, reverse_last
-      Real(wp) :: dr(3), distance
+      Real(wp) :: dr(2), distance
       If (Size(graph%count) /= natoms .Or. Size(graph%offset) /= natoms) Then
          Write(error_unit,*) 'AVBMC graph validation: wrong array sizes, step/trial', mc_step, trial
          Error Stop 'AVBMC: invalid graph sizes'
@@ -420,8 +420,8 @@ CONTAINS
             reverse_first = graph%offset(j)
             reverse_last = reverse_first+graph%count(j)-1
             If (Count(graph%adj(reverse_first:reverse_last) == i) /= 1) Then
-               dr = coords((j-1)*ndim:(j-1)*ndim+2)-coords((i-1)*ndim:(i-1)*ndim+2)
-               dr = (dr-Anint(dr))*box(0:2)
+               dr = coords((j-1)*ndim:(j-1)*ndim+1)-coords((i-1)*ndim:(i-1)*ndim+1)
+               dr = (dr-Anint(dr))*box(0:1)
                distance = Sqrt(Sum(dr*dr))
                Write(error_unit,*) 'AVBMC graph validation: asymmetric edge, step/trial/i/j', mc_step, trial, i, j
                Write(error_unit,*) 'AVBMC distance/cutoff/delta:', distance, rcl, distance-rcl
@@ -437,24 +437,35 @@ CONTAINS
    Subroutine avbmc_relocate_graph(old, new, moved, newpos, coords, box, mask, rcl, &
                                    mc_step, trial, target, kernel, direction)
       Use configuration, Only: natoms, ndim
+      Use Cell, Only: Map_Cell, Nat_Cell, List_Cell, Nat_Cell_Max, W, nnb_cell, particle_cell_xy
       Type(avbmc_graph), Intent(In) :: old
       Type(avbmc_graph), Intent(InOut) :: new
       Integer, Intent(In) :: moved, mask(natoms), mc_step, trial, target, kernel, direction
-      Real(wp), Intent(In) :: newpos(3), coords(:), box(0:2), rcl
+      Real(wp), Intent(In) :: newpos(3), coords(0:), box(0:2), rcl
       Logical :: oldedge(natoms), newedge(natoms)
       Integer :: i, k, j, cursor, forward_count, reverse_count
-      Real(wp) :: dr(3), old_distance, new_distance
+      Integer :: center, cell_id, neighbor_slot, slot
+      Real(wp) :: dr(2), old_distance, new_distance
       oldedge = .False.; newedge = .False.
       If (mask(moved) /= 0) Then
          Do k = old%offset(moved), old%offset(moved)+old%count(moved)-1
             oldedge(old%adj(k)) = .True.
          End Do
-         Do i = 1, natoms
-            If (i == moved .Or. mask(i) == 0) Cycle
-            dr = newpos-coords((i-1)*ndim:(i-1)*ndim+2)
-            dr = (dr-Anint(dr))*box(0:2)
-            newedge(i) = Sum(dr*dr) < rcl*rcl
-         End Do
+         If (rcl <= Minval(W(0:1))) Then
+            center = particle_cell_xy(newpos(1:2))
+            Do neighbor_slot = -1, nnb_cell-1
+               cell_id = center
+               If (neighbor_slot >= 0) cell_id = Map_Cell(center*nnb_cell+neighbor_slot)
+               Do slot = 0, Nat_Cell(cell_id)-1
+                  i = List_Cell(2*(cell_id*Nat_Cell_Max+slot))+1
+                  Call check_candidate(i)
+               End Do
+            End Do
+         Else
+            Do i = 1, natoms
+               Call check_candidate(i)
+            End Do
+         End If
       End If
       If (Allocated(new%count)) Deallocate(new%count)
       If (Allocated(new%offset)) Deallocate(new%offset)
@@ -495,11 +506,11 @@ CONTAINS
          If (cursor /= new%offset(i)+new%count(i)) Then
             forward_count = Count(old%adj(old%offset(moved):old%offset(moved)+old%count(moved)-1) == i)
             reverse_count = Count(old%adj(old%offset(i):old%offset(i)+old%count(i)-1) == moved)
-            dr = coords((moved-1)*ndim:(moved-1)*ndim+2)-coords((i-1)*ndim:(i-1)*ndim+2)
-            dr = (dr-Anint(dr))*box(0:2)
+            dr = coords((moved-1)*ndim:(moved-1)*ndim+1)-coords((i-1)*ndim:(i-1)*ndim+1)
+            dr = (dr-Anint(dr))*box(0:1)
             old_distance = Sqrt(Sum(dr*dr))
-            dr = newpos-coords((i-1)*ndim:(i-1)*ndim+2)
-            dr = (dr-Anint(dr))*box(0:2)
+            dr = newpos(1:2)-coords((i-1)*ndim:(i-1)*ndim+1)
+            dr = (dr-Anint(dr))*box(0:1)
             new_distance = Sqrt(Sum(dr*dr))
             Write(error_unit,*) 'AVBMC graph update mismatch: step/trial/kernel/direction/target/moved/node', &
                                  mc_step, trial, kernel, direction, target, moved, i
@@ -520,6 +531,15 @@ CONTAINS
          End If
       End Do
       Call avbmc_classify_graph(new, coords, box, mask, moved, newpos)
+   Contains
+      Subroutine check_candidate(id)
+         Integer, Intent(In) :: id
+         Real(wp) :: displacement(2)
+         If (id == moved .Or. mask(id) == 0) Return
+         displacement = newpos(1:2)-coords((id-1)*ndim:(id-1)*ndim+1)
+         displacement = (displacement-Anint(displacement))*box(0:1)
+         newedge(id) = Sum(displacement**2) < rcl*rcl
+      End Subroutine check_candidate
    End Subroutine avbmc_relocate_graph
 
    Logical Function avbmc_type_allowed(kind, allowed)
@@ -529,29 +549,28 @@ CONTAINS
 
    Logical Function avbmc_is_inside(pos, target, box, rbind)
       Real(wp), Intent(In) :: pos(3), target(3), box(0:2), rbind
-      Real(wp) :: dr(3)
-      dr = pos-target
-      dr = (dr-Anint(dr))*box(0:2)
+      Real(wp) :: dr(2)
+      dr = pos(1:2)-target(1:2)
+      dr = (dr-Anint(dr))*box(0:1)
       avbmc_is_inside = Sum(dr*dr) < rbind*rbind
    End Function avbmc_is_inside
 
    Subroutine avbmc_trial_position(target, box, rbind, inside, pos)
+      Use configuration, Only: z_scaled_2d
       Real(wp), Intent(In) :: target(3), box(0:2), rbind
       Logical, Intent(In) :: inside
       Real(wp), Intent(Out) :: pos(3)
-      Real(wp) :: u(3), radius, theta, z
+      Real(wp) :: u(2), radius, theta
+      pos(3) = z_scaled_2d
       If (inside) Then
          Call Random_number(u)
-         radius = rbind*u(1)**(1.0_wp/3.0_wp)
-         z = 2.0_wp*u(2)-1.0_wp
-         theta = 2.0_wp*Acos(-1.0_wp)*u(3)
-         pos(1) = target(1)+radius*Sqrt(1.0_wp-z*z)*Cos(theta)/box(0)
-         pos(2) = target(2)+radius*Sqrt(1.0_wp-z*z)*Sin(theta)/box(1)
-         pos(3) = target(3)+radius*z/box(2)
-         pos = pos-Floor(pos)
+         radius = rbind*Sqrt(u(1))
+         theta = 2.0_wp*Acos(-1.0_wp)*u(2)
+         pos(1:2) = target(1:2) + radius*[Cos(theta), Sin(theta)]/box(0:1)
+         pos(1:2) = Modulo(pos(1:2), 1.0_wp)
       Else
          Do
-            Call Random_number(pos)
+            Call Random_number(pos(1:2))
             If (.Not. avbmc_is_inside(pos,target,box,rbind)) Exit
          End Do
       End If

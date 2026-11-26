@@ -3,20 +3,20 @@
 ! ==============================================================================
 ! DESCRIPTION:
 !   Initializes the checkerboard cell decomposition for the simulation.
-!   Divides the simulation box into a 3D grid of cells with width slightly
+!   Divides the simulation plane into a grid of cells with width slightly
 !   larger than the interaction range. Assigns particles to cells and
-!   creates neighbor lists. Sets up the 8 checkerboard sets (in 3D) for
+!   creates neighbor lists. Sets up the four checkerboard sets for
 !   conflict-free parallel updates.
 !
 ! KEY FEATURES:
 !   - Automatic cell size determination based on interaction range
 !   - Ensures even number of cells (required for checkerboard scheme)
-!   - Builds 26-neighbor connectivity map for each cell
+!   - Builds eight-neighbor connectivity map for each cell
 !   - Stores particle data in cell-relative coordinates
 !   - Handles only cubic/orthorhombic boxes (non-triclinic)
 !
 ! LIMITATIONS:
-!   - Requires Nl_Cell > 2 in each direction (minimum 4x4x4 grid)
+!   - Requires even xy cell counts and a minimum 4x4 grid
 !   - Box angles must be 90 degrees (Bangles ~ 0)
 !
 ! AUTHORS:
@@ -28,505 +28,102 @@
 !   June 2026
 ! ==============================================================================
 Subroutine Initialize_checkerboard
-
-    Use set_precision
-    Use configuration 
-    Use potential , Only     : rangeP, Npart_types
-    Use rundata  , Only     : hmax   
-    Use tools , Only : Get_edges_angles
-    Use Cell      
-    Implicit none
-    Integer       ::   NCell, JCell, KCell, LCell, I, J, K, L, M, N, NxNy
-    Integer       ::   NN, Nx, Indx_Nat, counter, indx_x, indx_y, indx_z
-    Integer       ::   Ix, Iy, Iz, counter2, Indice, Indice2
-    Integer       ::   Imap, Imap2, Indice1, Indice_Q
-    Integer       ::   Ix_aux,IY_aux,IZ_aux, Indx_Cell
-    Integer, Dimension(ndim)                ::  Indx
-    Integer                                 ::  ICell, nat
-    Integer                                 ::  Indx_x0, Indx_y0, Indx_z0
-    Real(wp)      ::   AB_P(ndim)
-    Real(wp)      ::   XCell, YCell, ZCell 
-    Real(wp)      ::   CosAB, SinAB, AB_P_N, XI, YI, ZI, wv, rangeP_max
-
-    ! --------------------------------------------------------------------------
-    ! Determine cell width based on maximum interaction range
-    ! --------------------------------------------------------------------------
-    rangeP_max=maxval(rangeP)
-
-    wv = 1.10d0*rangeP_max  ! Cell width = 110% of interaction range
-    w(:) = (/ wv, wv, wv /)
-
-
-    ! --------------------------------------------------------------------------
-    ! Verify box geometry (only orthogonal boxes supported)
-    ! --------------------------------------------------------------------------
-    Call Get_edges_angles
-   
-    If(abs(bangles(0))>0.001) Then
-        print*, '*** Error: non cubic box not implemented yet'
-        stop
-    EndIf
-    If(abs(bangles(1))>0.001) Then
-        print*, '*** Error: non cubic box not implemented yet'
-        stop
-    EndIf
-    If(abs(bangles(2))>0.001) Then
-        print*, '*** Error: non cubic box not implemented yet'
-        stop
-    EndIf
-
-    ! --------------------------------------------------------------------------
-    ! Calculate number of cells in each direction (must be even for checkerboard)
-    ! --------------------------------------------------------------------------
-    W_RU(:) = w(:) / Box(:) 
-
-
-    ! X-direction: ensure even number and round to nearest multiple of 64
-    Nl_Cell(0) = 1. / W_RU(0)
-    If (mod(Nl_Cell(0),2)  == 1)  Nl_Cell(0) = Nl_Cell(0) - 1
-    If(Nl_Cell(0) > 64) Nl_cell(0) = 64*((Nl_cell(0)/64))
-
-    ! Y-direction
-    Nl_Cell(1) = 1. / W_RU(1)
-    If (mod(Nl_Cell(1),2)  == 1)  Nl_Cell(1) = Nl_Cell(1) - 1
-    If(Nl_Cell(1) > 64) Nl_cell(1) = 64*((Nl_cell(1)/64))
-
-    ! Z-direction
-    Nl_Cell(2) = 1. / W_RU(2)
-    If (mod(Nl_Cell(2),2)  == 1)  Nl_Cell(2) = Nl_Cell(2) - 1
-    If(Nl_Cell(2) > 64) Nl_cell(2) = 64*((Nl_cell(2)/64))
-    if(Nl_Cell(0)==2 .or. NL_Cell(1) == 2 .or. Nl_Cell(2)==2) Then
-        print*, '*** Fatal error: your system is too small, sorry!!!'
-        stop
-    endif
-
-    ! Recalculate exact cell dimensions based on integer number of cells
-    W_RU(:) =  1.d0 / dble(Nl_Cell (:))
-    W(:) = w_RU(:) * Box(:) 
-    disp_max(:)=0.4*W_RU(:)  ! Max cell shift = 40% of cell width
- 
-    ! Ensure max translation displacement doesn't exceed half cell width
-    if(hmax > W_RU(0)/2.0) then
-          hmax= W_RU(0)/2.0
-          print*, ' *** Warning: adjusting hmax to ',hmax
-     endif
-
-    Ntot_Cell=Nl_Cell(0)*Nl_Cell(1)*Nl_Cell(2)
-
-    ! ! 
-    ! Setup checkerboard sets (8 sets for 3D)
-    ! --------------------------------------------------------------------------
-    If(ndim == 2) Then
-      ! 2D case (4 sets) - not commonly used
-      Nset_cell=4
-      Nsubset_cell=Ntot_Cell/Nset_cell
-      Allocate(CB_Set(0:Nset_cell-1) )
-      Allocate(Offset_CB(0:1))
-      Do I=1,Nset_cell
-         CB_Set(I)=I
-      Enddo
-    ElseIf(ndim == 3) Then
-      ! 3D case: 8 checkerboard sets based on even/odd parity in x,y,z
-      ! Set 1: (even, even, even), Set 2: (even, even, odd), etc.
-      Nset_cell=8
-      Nsubset_cell=Ntot_Cell/Nset_cell
-      Allocate(CB_Set(Nset_cell))
-      Allocate(Indx_Set(Nset_cell,3))
-      Allocate(Offset_CB(0:2))
-      Indx_Set(1,:)= (/ 0, 0, 0 /)
-      Indx_Set(2,:)= (/ 0, 0, 1 /)
-      Indx_Set(3,:)= (/ 0, 1, 0 /)
-      Indx_Set(4,:)= (/ 0, 1, 1 /)
-      Indx_Set(5,:)= (/ 1, 0, 0 /)
-      Indx_Set(6,:)= (/ 1, 0, 1 /)
-      Indx_Set(7,:)= (/ 1, 1, 0 /)
-      Indx_Set(8,:)= (/ 1, 1, 1 /)
-
-
-      Allocate(List_CB(0:Ntot_Cell-1))
-      counter2=0
-      Do I=1,Nset_cell   ! defino un List_CB 
-         CB_Set(I)=I
-         Indx_z=Indx_Set(I,3)
-         DO Iz=0,Nl_Cell(2)-1,2
-            Indx_z = Indx_z +Iz
-            Indx_y=Indx_Set(I,2)
-            DO Iy=0,Nl_Cell(1)-1,2
-               Indx_y = Indx_y + Iy
-               Indx_x=Indx_Set(I,1)
-               DO Ix=0,Nl_Cell(0)-1,2
-                  Indx_x = Indx_x + Ix
-                  List_CB(counter2)= ICell( Indx_x, Indx_y, Indx_z )
-                  counter2=counter2+1
-               EndDo
-            EndDo
-         EndDo
-      Enddo
-
-    Endif
-     
-    Nat_cell_max = Max(64, int(3.0d0 * sqrt(2.d0) * W(0) * W(1) * W(2)) + 32) ! at close packing
-
-
-    Allocate( Map_Cell(0:Nl_Cell(0)*Nl_Cell(1)*Nl_Cell(2)*26-1))
-    Allocate( DR_Cell(0:Nl_Cell(0)*Nl_Cell(1)*Nl_Cell(2)*26*3-1))
-    Do IZ = 0, Nl_Cell(2)-1
-        Do IY = 0, Nl_Cell(1)-1
-           Do Ix = 0, Nl_Cell(0)-1
-              Indx_Cell=Icell(Ix,Iy,Iz)
-              call Get_Cell_Indices( Indx_Cell , IX_aux, IY_aux, IZ_aux)
-              Imap = ICell(Ix, Iy, Iz) * 26
-              Imap2 = Imap*3
-
-              Indice1= ICell ( Ix-1, Iy-1, Iz-1)
-              Map_Cell ( Imap )   = Indice1
-              DR_Cell( Imap2 )   = - W_RU(0)
-              DR_Cell( Imap2+1 ) = - W_RU(1)
-              DR_Cell( Imap2+2 ) = - W_RU(2)
-
-              Indice1= ICell ( Ix  , Iy-1, Iz-1)
-              Map_Cell ( Imap+1 ) = Indice1
-              DR_Cell( Imap2+3 ) = 0.d0
-              DR_Cell( Imap2+4 ) = -W_RU(1)
-              DR_Cell( Imap2+5 ) = -W_RU(2)
-
-              Indice1= ICell ( Ix+1, Iy-1, Iz-1)
-              Map_Cell ( Imap+2 ) = Indice1
-              DR_Cell( Imap2+6 ) = + W_RU(0)
-              DR_Cell( Imap2+7 ) = - W_RU(1)
-              DR_Cell( Imap2+8 ) = - W_RU(2)
-
-              Indice1= ICell ( Ix-1, Iy  , Iz-1)
-              Map_Cell ( Imap+3 ) = Indice1
-              DR_Cell( Imap2+9 ) = - W_RU(0)
-              DR_Cell( Imap2+10 ) = 0.00
-              DR_Cell( Imap2+11 ) = - W_RU(2)
-
-              Indice1= ICell ( Ix  , Iy  , Iz-1)
-              Map_Cell ( Imap+4 ) = Indice1
-              DR_Cell( Imap2+12 ) = 0.d0
-              DR_Cell( Imap2+13 ) = 0.d0
-              DR_Cell( Imap2+14 ) = - W_RU(2)
-
-              Indice1= ICell ( Ix+1, Iy  , Iz-1)
-              Map_Cell ( Imap+5 ) = Indice1
-              DR_Cell( Imap2+15 ) = + W_RU(0)
-              DR_Cell( Imap2+16 ) = 0.d0      
-              DR_Cell( Imap2+17 ) = - W_RU(2)
-
-              Indice1= ICell ( Ix-1, Iy+1, Iz-1)
-              Map_Cell ( Imap+6 ) = Indice1
-              DR_Cell( Imap2+18 ) = - W_RU(0)
-              DR_Cell( Imap2+19 ) = + W_RU(1)
-              DR_Cell( Imap2+20 ) = - W_RU(2)
-
-              Indice1= ICell ( Ix  , Iy+1, Iz-1)
-              Map_Cell ( Imap+7 ) = Indice1
-              DR_Cell( Imap2+21 ) = 0.d0      
-              DR_Cell( Imap2+22 ) = + W_RU(1)
-              DR_Cell( Imap2+23 ) = - W_RU(2)
-
-              Indice1= ICell ( Ix+1, Iy+1, Iz-1)
-              Map_Cell ( Imap+8 ) = Indice1
-              DR_Cell( Imap2+24 ) = + W_RU(0)
-              DR_Cell( Imap2+25 ) = + W_RU(1)
-              DR_Cell( Imap2+26 ) = - W_RU(2)
-
-              Indice1= ICell ( Ix-1, Iy-1, Iz  )
-              Map_Cell ( Imap+9 ) = Indice1
-              DR_Cell( Imap2+27 ) = - W_RU(0)
-              DR_Cell( Imap2+28 ) = - W_RU(1)
-              DR_Cell( Imap2+29 ) = 0.d0     
-
-              Indice1= ICell ( Ix  , Iy-1, Iz  )
-              Map_Cell ( Imap+10) = Indice1
-              DR_Cell( Imap2+30 ) = 0.d0      
-              DR_Cell( Imap2+31 ) = - W_RU(1)
-              DR_Cell( Imap2+32 ) = 0.d0      
-
-              Indice1= ICell ( Ix+1, Iy-1, Iz  )
-              Map_Cell ( Imap+11) = Indice1
-              DR_Cell( Imap2+33 ) = + W_RU(0)
-              DR_Cell( Imap2+34 ) = - W_RU(1)
-              DR_Cell( Imap2+35 ) = 0.d0      
-
-              Indice1= ICell ( Ix-1, Iy  , Iz  )
-              Map_Cell ( Imap+12) = Indice1
-              DR_Cell( Imap2+36 ) = - W_RU(0)
-              DR_Cell( Imap2+37 ) = 0.d0      
-              DR_Cell( Imap2+38 ) = 0.d0       
-
-              Indice1= ICell ( Ix+1, Iy  , Iz  )
-              Map_Cell ( Imap+13) = Indice1
-              DR_Cell( Imap2+39 ) = + W_RU(0)
-              DR_Cell( Imap2+40 ) = 0.d0      
-              DR_Cell( Imap2+41 ) = 0.d0     
-
-              Indice1= ICell ( Ix-1, Iy+1, Iz  )
-              Map_Cell ( Imap+14) = Indice1
-              DR_Cell( Imap2+42 ) = - W_RU(0)
-              DR_Cell( Imap2+43 ) = + W_RU(1)
-              DR_Cell( Imap2+44 ) = 0.d0     
-
-              Indice1= ICell ( Ix  , Iy+1, Iz  )
-              Map_Cell ( Imap+15) = Indice1
-              DR_Cell( Imap2+45 ) = 0.d0      
-              DR_Cell( Imap2+46 ) = + W_RU(1)
-              DR_Cell( Imap2+47 ) = 0.d0      
-
-              Indice1= ICell ( Ix+1, Iy+1, Iz  )
-              Map_Cell ( Imap+16) = Indice1
-              DR_Cell( Imap2+48 ) = + W_RU(0)
-              DR_Cell( Imap2+49 ) = + W_RU(1)
-              DR_Cell( Imap2+50 ) = 0.d0      
-
-              Indice1= ICell ( Ix-1, Iy-1, Iz+1)
-              Map_Cell ( Imap+17) = Indice1
-              DR_Cell( Imap2+51 ) = - W_RU(0)
-              DR_Cell( Imap2+52 ) = - W_RU(1)
-              DR_Cell( Imap2+53 ) = + W_RU(2)
-
-              Indice1= ICell ( Ix  , Iy-1, Iz+1)
-              Map_Cell ( Imap+18) = Indice1
-              DR_Cell( Imap2+54 ) = 0.d0     
-              DR_Cell( Imap2+55 ) = - W_RU(1)
-              DR_Cell( Imap2+56 ) = + W_RU(2)
-
-              Indice1= ICell ( Ix+1, Iy-1, Iz+1)
-              Map_Cell ( Imap+19) = Indice1
-              DR_Cell( Imap2+57 ) = + W_RU(0)
-              DR_Cell( Imap2+58 ) = - W_RU(1)
-              DR_Cell( Imap2+59 ) = + W_RU(2)
-
-              Indice1= ICell ( Ix-1, Iy  , Iz+1)
-              Map_Cell ( Imap+20) = Indice1
-              DR_Cell( Imap2+60 ) = - W_RU(0)
-              DR_Cell( Imap2+61 ) = 0.d0      
-              DR_Cell( Imap2+62 ) = + W_RU(2)
-
-              Indice1= ICell ( Ix  , Iy  , Iz+1)
-              Map_Cell ( Imap+21) = Indice1
-              DR_Cell( Imap2+63 ) = 0.d0       
-              DR_Cell( Imap2+64 ) = 0.d0       
-              DR_Cell( Imap2+65 ) = + W_RU(2)
-
-              Indice1= ICell ( Ix+1, Iy  , Iz+1)
-              Map_Cell ( Imap+22) = Indice1
-              DR_Cell( Imap2+66 ) = + W_RU(0)
-              DR_Cell( Imap2+67 ) = 0.d0     
-              DR_Cell( Imap2+68 ) = + W_RU(2)
-
-              Indice1= ICell ( Ix-1, Iy+1, Iz+1)
-              Map_Cell ( Imap+23) = Indice1
-              DR_Cell( Imap2+69 ) = - W_RU(0)
-              DR_Cell( Imap2+70 ) = + W_RU(1)
-              DR_Cell( Imap2+71 ) = + W_RU(2)
-
-              Indice1= ICell ( Ix  , Iy+1, Iz+1)
-              Map_Cell ( Imap+24) = Indice1
-              DR_Cell( Imap2+72 ) = 0.d0      
-              DR_Cell( Imap2+73 ) = + W_RU(1)
-              DR_Cell( Imap2+74 ) = + W_RU(2)
-
-              Indice1= ICell ( Ix+1, Iy+1, Iz+1)
-              Map_Cell ( Imap+25) = Indice1
-              DR_Cell( Imap2+75 ) = + W_RU(0)
-              DR_Cell( Imap2+76 ) = + W_RU(1)
-              DR_Cell( Imap2+77 ) = + W_RU(2)
-           EndDo
-        EndDo
-    EndDo
-
-    Allocate( List_Cell (0: Nl_cell(0)*Nl_Cell(1)*Nl_Cell(2)*Nat_cell_max*2-1) )
-
-    Allocate( Nat_Cell (0:(Nl_cell(0)*Nl_Cell(1)*Nl_Cell(2))-1 ) )
-    Allocate( Sphere_Cell (0:(Nl_cell(0)*Nl_Cell(1)*Nl_Cell(2)*Nat_Cell_max*(Ndim+4))-1 ) )
-
-    Nat_Cell = 0
-    List_Cell = 0
-    Sphere_Cell = 0.d0
-
-    Offset_CB = (/ 0., 0., 0. /)
-
-    Do I=0,Natoms-1
-       
-       Indice=I*Ndim
-       XI = R(Indice) 
-       YI = R(Indice+1) 
-       ZI = R(Indice+2) 
-
-       If( XI < 0 ) XI = XI + INT(XI) + 1.d0 
-       If( XI > 1 ) XI = XI - INT(XI) 
-
-       If( YI < 0 ) YI = YI + INT(YI) + 1.d0 
-       If( YI > 1 ) YI = YI - INT(YI) 
-
-       If( ZI < 0 ) ZI = ZI + INT(ZI) + 1.d0 
-       If( ZI > 1 ) ZI = ZI - INT(ZI) 
-
-
-       Indx(1) = int( XI / w_RU(0) ) 
-       Indx(2) = int( YI / w_RU(1) ) 
-       Indx(3) = int( ZI / w_RU(2) ) 
- 
-       XCell = Indx(1)  * w_RU(0) + w_RU(0)/2.d0 + Offset_CB(0) 
-       YCell = Indx(2)  * w_RU(1) + w_RU(1)/2.d0 + Offset_CB(1) 
-       ZCell = Indx(3)  * w_RU(2) + w_RU(2)/2.d0 + Offset_CB(2) 
-
-       Indice= ICell ( Indx(1), Indx(2), Indx(3))
-       Indx_Nat = Nat_Cell( Indice ) + 1
-
-       If(Indx_Nat > Nat_cell_max) Then
-           print*, '*************************************************'
-           print*, '*************************************************'
-           print*, ''
-           print*, '    ERROR in Initialize_neighbor'
-           print*, '    Indx_Nat larger than Nat_cell_Max', Indx_Nat,Nat_Cell_Max
-           print*, '    Total number of atoms', Natoms
-           print*, '    Range of interactions', RangeP,W(:)
-           print*, ''
-           print*, '*************************************************'
-           print*, '*************************************************'
-           print*, '*************************************************'
-           stop
-       Endif
-
-       Nat_Cell( Indice ) = Indx_Nat
-
-       Indice2 = Indice*Nat_cell_max*(Ndim+4)+(Indx_Nat-1)*(Ndim+4)
-
-       Indice_Q = I*4
-       Sphere_Cell(Indice2) =  XI - XCell 
-       Sphere_Cell(Indice2 + 1 ) = YI - YCell 
-       Sphere_Cell(Indice2 + 2 ) = ZI - ZCell 
-       Sphere_Cell(Indice2 + 3 ) = Q(Indice_Q)
-       Sphere_Cell(Indice2 + 4 ) = Q(Indice_Q +1 )
-       Sphere_Cell(Indice2 + 5 ) = Q(Indice_Q +2 )
-       Sphere_Cell(Indice2 + 6 ) = Q(Indice_Q +3 )
-
-       Indice2 = Indice*Nat_cell_max*2+(Indx_Nat-1)*2
-
-       List_Cell(Indice2     ) = i   ! guardo el indice del atomo 
-       List_Cell(Indice2 + 1 ) = itype(i)   ! y su tipo
-
-    EndDo!=========================================================================
-   ! Print Cell List Information
-   !=========================================================================
-   Print *, ""
-   ! Start Cyan Color
-   write(*,'(A)', advance='no') char(27)//'[1;36m' 
-   Print *, " ----------------------------------------------------------------------"
-   Print *, "  >>> Cell List Initialization Complete"
-   Print *, " ----------------------------------------------------------------------"
-   ! Using formatted print for perfect alignment
-   Print '(A, I4, A, I4, A, I4)', "   Grid Dimensions (Nx, Ny, Nz) : ", &
-                                  Nl_Cell(0), " x ", Nl_Cell(1), " x ", Nl_Cell(2)
-   Print '(A, I10)',              "   Total Number of Cells        : ", Ntot_Cell
-   Print '(A, I10)',              "   Max Atoms per Cell Allocated : ", Nat_Cell_Max
-   Print *, " ----------------------------------------------------------------------"
-   ! Reset Color! Reset Color
-   write(*,'(A)') char(27)//'[0m' 
-
-
-
-
+   Use set_precision
+   Use configuration
+   Use potential, Only: rangeP
+   Use tools, Only: Get_edges_angles
+   Implicit None
+   Integer :: nxy(2), axis
+
+   Call Get_edges_angles
+   If (Any(Abs(Bangles) > 0.001_wp)) Error Stop 'Checkerboard requires an orthogonal box'
+
+   Do axis = 1, 2
+      nxy(axis) = 2*Int(Box(axis-1)/(2.0_wp*1.10_wp*Maxval(rangeP)))
+      If (nxy(axis) > 64) nxy(axis) = 64*(nxy(axis)/64)
+   End Do
+   If (Any(nxy < 4)) Error Stop 'Checkerboard system too small in xy'
+   Call rebuild_checkerboard(nxy(1), nxy(2))
+
+   Block
+      Use Cell, Only: Nl_Cell, Ntot_Cell, Nat_Cell_Max, nnb_cell, Nset_Cell
+      Print '(A,I0,A,I0,A,I0)', '   Checkerboard grid: ', Nl_Cell(0), ' x ', Nl_Cell(1), ' x ', Nl_Cell(2)
+      Print '(A,I0,A,I0,A)', '   Neighbor cells per cell: ', nnb_cell, ' across ', Nset_Cell, ' sets'
+      Print '(A,I0)', '   Total Number of Cells: ', Ntot_Cell
+      Print '(A,I0)', '   Max Atoms per Cell Allocated: ', Nat_Cell_Max
+   End Block
 End Subroutine Initialize_checkerboard
 
-
-    Subroutine Get_Cell_Indices( ICell , IX, IY, IZ)
-    Use Cell      
-    Implicit none
-    Integer ICell, IX, IY, IZ
-
-    Iz = int(Icell /Nl_Cell(0)/Nl_Cell(1))
-    Iy = int((Icell - Nl_Cell(0)*Nl_Cell(1)*Iz) /Nl_Cell(0))
-    If(Iz.gt.0.or.Iy.gt.0) then
-          Ix =  mod( Icell, Nl_Cell(0)*Iy+Nl_cell(0)*Nl_Cell(1)*Iz) 
-    else
-          Ix=ICell
-    Endif
-
-    return
-    End Subroutine
-
-    integer function icell(Ix, Iy, Iz)
-    Use Cell, only : Nl_Cell
-    Implicit none
-    Integer ix,iy,iz
-
-      ICell  =     MOD (IX+Nl_Cell(0), Nl_Cell(0)) + &
-                 & MOD (IY+Nl_Cell(1), Nl_Cell(1)) * Nl_Cell(0) + &
-                 & MOD (IZ+Nl_Cell(2), Nl_Cell(2)) * Nl_Cell(0)*Nl_Cell(1)
-    Return
-    End function 
-
-! Subroutine to repopulate cell lists (Sphere_Cell, List_Cell, Nat_Cell) from main configuration arrays r, q, itype
-! without altering cell grid parameters, Offset_CB, or hmax.
-Subroutine repopulate_checkerboard_cells()
-   Use set_precision
+Subroutine rebuild_checkerboard(nx, ny)
+   Use configuration, Only: Box, Lz_2d, ndim
    Use Cell
-   Use configuration
-   Use potential
+   Use potential, Only: sigma_LJ
+   Use rundata, Only: hmax, Ecpu_check
    Implicit None
+   Integer, Intent(In) :: nx, ny
 
-   Integer :: i, Indice, Indx_Nat, Indice2, Indice_Q, icell
-   Integer :: Indx(3)
-   Real(wp) :: XI, YI, ZI, XCell, YCell, ZCell
+   Call build_cell_topology(nx, ny)
+   W(0:1) = W_RU(0:1)*Box(0:1)
+   W(2) = Lz_2d
+   disp_max(0:1) = 0.4_wp*W_RU(0:1)
+   disp_max(2) = 0.0_wp
+   hmax = Min(hmax, Real(Minval(W_RU(0:1))/2,wp))
+   If (Ecpu_check) Call validate_cell_topology()
+
+   ! Hexagonal packing at the smallest pair diameter with a margin for cell edges.
+   Nat_cell_max = Max(64, Ceiling(3.0_wp*W(0)*W(1)/(Sqrt(3.0_wp)*Minval(sigma_LJ)**2)) + 32)
+   If (Allocated(List_Cell)) Deallocate(List_Cell, Nat_Cell, Sphere_Cell)
+   Allocate(List_Cell(0:Ntot_Cell*Nat_cell_max*2-1), Nat_Cell(0:Ntot_Cell-1))
+   Allocate(Sphere_Cell(0:Ntot_Cell*Nat_cell_max*(ndim+4)-1))
+   Call repopulate_checkerboard_cells()
+End Subroutine rebuild_checkerboard
+
+Subroutine Get_Cell_Indices(ICell, ix, iy, iz)
+   Use Cell, Only: Nl_Cell
+   Implicit None
+   Integer, Intent(In) :: ICell
+   Integer, Intent(Out) :: ix, iy, iz
+
+   ix = Mod(ICell,Nl_Cell(0))
+   iy = ICell/Nl_Cell(0)
+   iz = 0
+End Subroutine Get_Cell_Indices
+
+Integer Function icell(ix, iy, iz)
+   Use Cell, Only: cell_index_xy
+   Implicit None
+   Integer, Intent(In) :: ix, iy, iz
+
+   icell = cell_index_xy(ix, iy)
+End Function icell
+
+! Rebuild particle lists from scaled xy coordinates without changing the grid.
+Subroutine repopulate_checkerboard_cells()
+   Use configuration, Only: r, q, itype, natoms, ndim, z_scaled_2d
+   Use Cell
+   Implicit None
+   Integer :: i, cell_id, slot, list_pos, sphere_pos, ix, iy
+   Real(wp) :: xy(2)
 
    Nat_Cell = 0
    List_Cell = 0
-   Sphere_Cell = 0.d0
+   Sphere_Cell = 0.0_wp
 
-   Do i = 0, Natoms - 1
-      Indice = i * ndim
-      XI = r(Indice) 
-      YI = r(Indice + 1) 
-      ZI = r(Indice + 2) 
-
-      XI = XI - Floor(XI)
-      YI = YI - Floor(YI)
-      ZI = ZI - Floor(ZI) 
-
-      Indx(1) = Int(XI / w_RU(0)) 
-      Indx(2) = Int(YI / w_RU(1)) 
-      Indx(3) = Int(ZI / w_RU(2)) 
-
-      If (Indx(1) >= Nl_Cell(0)) Indx(1) = Nl_Cell(0) - 1
-      If (Indx(1) < 0) Indx(1) = 0
-      If (Indx(2) >= Nl_Cell(1)) Indx(2) = Nl_Cell(1) - 1
-      If (Indx(2) < 0) Indx(2) = 0
-      If (Indx(3) >= Nl_Cell(2)) Indx(3) = Nl_Cell(2) - 1
-      If (Indx(3) < 0) Indx(3) = 0
- 
-      XCell = Indx(1) * w_RU(0) + w_RU(0) / 2.0_wp 
-      YCell = Indx(2) * w_RU(1) + w_RU(1) / 2.0_wp 
-      ZCell = Indx(3) * w_RU(2) + w_RU(2) / 2.0_wp 
-
-      Indice = ICell(Indx(1), Indx(2), Indx(3))
-      Indx_Nat = Nat_Cell(Indice) + 1
-
-      If (Indx_Nat > Nat_cell_max) Then
-          Print*, 'ERROR in repopulate_checkerboard_cells: Indx_Nat larger than Nat_cell_Max', Indx_Nat, Nat_cell_max
-          Stop
-      EndIf
-
-      Nat_Cell(Indice) = Indx_Nat
-
-      Indice2 = Indice * Nat_cell_max * (ndim + 4) + (Indx_Nat - 1) * (ndim + 4)
-
-      Indice_Q = i * 4
-      Sphere_Cell(Indice2)     = XI - XCell 
-      Sphere_Cell(Indice2 + 1) = YI - YCell 
-      Sphere_Cell(Indice2 + 2) = ZI - ZCell 
-      Sphere_Cell(Indice2 + 3) = q(Indice_Q)
-      Sphere_Cell(Indice2 + 4) = q(Indice_Q + 1)
-      Sphere_Cell(Indice2 + 5) = q(Indice_Q + 2)
-      Sphere_Cell(Indice2 + 6) = q(Indice_Q + 3)
-
-      Indice2 = Indice * Nat_cell_max * 2 + (Indx_Nat - 1) * 2
-
-      List_Cell(Indice2)     = i
-      List_Cell(Indice2 + 1) = itype(i)
+   Do i = 0, natoms-1
+      xy = Modulo(r(i*ndim:i*ndim+1), 1.0_wp)
+      r(i*ndim:i*ndim+1) = xy
+      r(i*ndim+2) = z_scaled_2d
+      cell_id = particle_cell_xy(xy)
+      ix = Mod(cell_id,Nl_Cell(0))
+      iy = cell_id/Nl_Cell(0)
+      slot = Nat_Cell(cell_id)
+      If (slot >= Nat_cell_max) Error Stop 'Checkerboard cell exceeded particle capacity'
+      Nat_Cell(cell_id) = slot+1
+      list_pos = 2*(cell_id*Nat_cell_max+slot)
+      sphere_pos = (ndim+4)*(cell_id*Nat_cell_max+slot)
+      List_Cell(list_pos:list_pos+1) = [i, itype(i)]
+      Sphere_Cell(sphere_pos:sphere_pos+1) = xy - ([ix,iy]+0.5_dkind)*W_RU(0:1)
+      Sphere_Cell(sphere_pos+2:sphere_pos+6) = [0.0_wp, q(i*4:i*4+3)]
    End Do
 End Subroutine repopulate_checkerboard_cells
 
@@ -551,49 +148,15 @@ Subroutine update_single_particle_cell(id_atom, r_old, r_new)
    Integer, Intent(in) :: id_atom
    Real(wp), Intent(in) :: r_old(3), r_new(3)
 
-   Integer :: i_atom, Indice_old, Indice_new, k_pos, k_last, icell_idx, icell
-   Integer :: Indx_old(3), Indx_new(3)
-   Integer :: Indice2_old, Indice2_last, Indice2_new, Indice_Q
-   Real(wp) :: XI_old, YI_old, ZI_old, XI_new, YI_new, ZI_new
-   Real(wp) :: XCell_new, YCell_new, ZCell_new
-
-   Real(wp) :: q_saved(4)
+   Integer :: i_atom, Indice_old, Indice_new, k_pos, k_last, icell_idx
+   Integer :: Indx_new(2), Indice2_old, Indice2_last, Indice2_new, Indice_Q
+   Real(wp) :: xy_new(2), q_saved(4)
 
    i_atom = id_atom - 1
-
-   ! 1. Calculate old cell index
-   XI_old = r_old(1) - Floor(r_old(1))
-   YI_old = r_old(2) - Floor(r_old(2))
-   ZI_old = r_old(3) - Floor(r_old(3))
-
-   Indx_old(1) = Int(XI_old / w_RU(0))
-   Indx_old(2) = Int(YI_old / w_RU(1))
-   Indx_old(3) = Int(ZI_old / w_RU(2))
-   If (Indx_old(1) >= Nl_Cell(0)) Indx_old(1) = Nl_Cell(0) - 1
-   If (Indx_old(1) < 0) Indx_old(1) = 0
-   If (Indx_old(2) >= Nl_Cell(1)) Indx_old(2) = Nl_Cell(1) - 1
-   If (Indx_old(2) < 0) Indx_old(2) = 0
-   If (Indx_old(3) >= Nl_Cell(2)) Indx_old(3) = Nl_Cell(2) - 1
-   If (Indx_old(3) < 0) Indx_old(3) = 0
-
-   Indice_old = ICell(Indx_old(1), Indx_old(2), Indx_old(3))
-
-   ! 2. Calculate new cell index
-   XI_new = r_new(1) - Floor(r_new(1))
-   YI_new = r_new(2) - Floor(r_new(2))
-   ZI_new = r_new(3) - Floor(r_new(3))
-
-   Indx_new(1) = Int(XI_new / w_RU(0))
-   Indx_new(2) = Int(YI_new / w_RU(1))
-   Indx_new(3) = Int(ZI_new / w_RU(2))
-   If (Indx_new(1) >= Nl_Cell(0)) Indx_new(1) = Nl_Cell(0) - 1
-   If (Indx_new(1) < 0) Indx_new(1) = 0
-   If (Indx_new(2) >= Nl_Cell(1)) Indx_new(2) = Nl_Cell(1) - 1
-   If (Indx_new(2) < 0) Indx_new(2) = 0
-   If (Indx_new(3) >= Nl_Cell(2)) Indx_new(3) = Nl_Cell(2) - 1
-   If (Indx_new(3) < 0) Indx_new(3) = 0
-
-   Indice_new = ICell(Indx_new(1), Indx_new(2), Indx_new(3))
+   Indice_old = particle_cell_xy(r_old(1:2))
+   Indice_new = particle_cell_xy(r_new(1:2))
+   Indx_new = [Mod(Indice_new,Nl_Cell(0)), Indice_new/Nl_Cell(0)]
+   xy_new = Modulo(r_new(1:2),1.0_wp)
 
    ! Default quaternion from host array
    Indice_Q = i_atom * 4
@@ -650,14 +213,9 @@ Subroutine update_single_particle_cell(id_atom, r_old, r_new)
        Stop
    End If
 
-   XCell_new = Indx_new(1) * w_RU(0) + w_RU(0) / 2.0_wp
-   YCell_new = Indx_new(2) * w_RU(1) + w_RU(1) / 2.0_wp
-   ZCell_new = Indx_new(3) * w_RU(2) + w_RU(2) / 2.0_wp
-
    Indice2_new = Indice_new * Nat_cell_max * (ndim + 4) + k_last * (ndim + 4)
-   Sphere_Cell(Indice2_new)     = XI_new - XCell_new
-   Sphere_Cell(Indice2_new + 1) = YI_new - YCell_new
-   Sphere_Cell(Indice2_new + 2) = ZI_new - ZCell_new
+   Sphere_Cell(Indice2_new:Indice2_new+1) = xy_new - (Indx_new+0.5_dkind)*W_RU(0:1)
+   Sphere_Cell(Indice2_new + 2) = 0.0_wp
    Sphere_Cell(Indice2_new + 3 : Indice2_new + 6) = q_saved(1:4)
 
    Indice2_new = Indice_new * Nat_cell_max * 2 + k_last * 2
