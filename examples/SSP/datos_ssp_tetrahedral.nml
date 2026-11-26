@@ -1,0 +1,92 @@
+! ==============================================================================
+! MONTE CARLO SIMULATION CONTROL PARAMETERS
+! ==============================================================================
+&Control_Params
+  istep_ini      = 0,          ! Initial step number (0 for new simulation, >0 for restart)
+  istep_fin      = 200,        ! Total number of MC sweeps (steps) to execute
+  Neq            = 0,          ! Number of equilibration sweeps before accumulating averages
+  Nmove          = 20,         ! Trial moves per particle attempted in each MC sweep (10 trans + 10 rot)
+  Nsave          = 20,         ! Frequency (in sweeps) for writing progress stdout & block averages
+  Ndump          = 100,        ! Frequency (in sweeps) for writing trajectory frames
+  Nrestart       = 200,        ! Frequency (in sweeps) for saving restart checkpoints
+  imovie         = .true.,     ! Enable trajectory output (.true. / .false.)
+  traj_format    = 'netcdf',   ! Trajectory output format: 'plain' (text), 'netcdf' (binary), or 'both'
+  Npart_types    = 2,          ! Number of particle species in system (2-species mixture)
+  asym_threshold = 0.5,        ! Geometric asymmetry threshold for cluster border detection
+  lammps         = .false.     ! Master switch: Enable hybrid LAMMPS HMC moves (.true. / .false.)
+/
+
+! ==============================================================================
+! MONTE CARLO SAMPLING & THERMODYNAMIC PARAMETERS
+! ==============================================================================
+&MC_Params
+  hmax         = 0.0125,       ! Maximum particle translation step size (in units of sigma)
+  omax         = 0.5,          ! Maximum particle rotation step size (in radians)
+  vmax         = 0.1, 0.1, 0.1,! Maximum box edge length displacement (Lx, Ly, Lz) for NpT moves
+  displ_update = .true.,       ! Enable automatic adjustment of hmax/omax/vmax (~40% acceptance)
+  temp0        = 0.154,        ! Initial reduced temperature T0* = kB*T/epsilon
+  temp1        = 0.154,        ! Final reduced temperature T1* (set T1* != T0* for linear annealing)
+  npt          = .false.,      ! Isobaric-isothermal ensemble (.true. for NpT, .false. for NVT)
+  Nvolf        = 1,            ! Frequency (in sweeps) of NpT volume change attempts
+  iscale       = 0,            ! Isotropic box scaling flag (0 = independent Lx,Ly,Lz, 1 = isotropic)
+  pres         = 0.1,          ! Reduced pressure P* = P*sigma^3/epsilon (for NpT ensemble)
+  seed         = 345,          ! Random number generator seed
+
+  ! --- Multicomponent Mixture GPU Identity Swap Moves ---
+  ! Identity swap moves are supported for multicomponent mixtures (Npart_types >= 2) across all potential models
+  swap_moves   = .false.,      ! Enable GPU checkerboard identity swap moves (.true. / .false.)
+  Nswap        = 1,            ! Number of swap sub-passes executed per swap step
+  Nswapf       = 1             ! Frequency (in sweeps) of identity swap attempts
+/
+
+! ==============================================================================
+! POTENTIAL MODEL SELECTION & SSP PALAIA POTENTIAL SCALING PARAMETERS
+! ==============================================================================
+&Potential_Params
+  model         = 'SSP',       ! Potential model: 'SSP' (Site-Site Patchy Palaia model)
+  sigma_jon_aux = -0.3,        ! Angular patch interaction width parameter
+  sigma_tor_jon = 0.0,         ! Torsional patch interaction width parameter
+  rangepp       = 2.5,         ! Radial potential cutoff distance in units of sigma
+  Bool_tor      = 0,           ! Enable torsional patch alignment (1 = active, 0 = disabled)
+  sigp_factor   = 0.1,         ! Patch radius scaling factor r_patch = sigp_factor * Rc
+  Rcp_factor    = 0.3,         ! Patch interaction cutoff scaling factor Rcp = Rcp_factor * Rc
+  Rc_factor     = 2.0,         ! Colloid core tail cutoff scaling factor R_tail = Rc_factor * Rc
+  epsp_factor   = 0.2          ! Colloid core attractive tail depth eps_tail
+/
+
+! ==============================================================================
+! TOPOLOGY AND PATCH GEOMETRY DATA
+! ==============================================================================
+--- TOPOLOGY AND PATCH GEOMETRY DATA ---
+          4           4        ! Number of patches for Species 1 (4) and Species 2 (4) (tetrahedral)
+! Line format for each patch: px  py  pz  vop_x  vop_y  vop_z  bool_tor
+  0.57735027  0.57735027  0.57735027  0.70710678 -0.70710678  0.00000000     0
+  0.57735027 -0.57735027 -0.57735027  0.70710678  0.70710678  0.00000000     0
+ -0.57735027  0.57735027 -0.57735027  0.70710678  0.70710678  0.00000000     0
+ -0.57735027 -0.57735027  0.57735027  0.70710678 -0.70710678  0.00000000     0
+  0.57735027  0.57735027  0.57735027  0.70710678 -0.70710678  0.00000000     0
+  0.57735027 -0.57735027 -0.57735027  0.70710678  0.70710678  0.00000000     0
+ -0.57735027  0.57735027 -0.57735027  0.70710678  0.70710678  0.00000000     0
+ -0.57735027 -0.57735027  0.57735027  0.70710678 -0.70710678  0.00000000     0
+
+! Patch-patch pairwise interaction matrix Vpot(alpha, beta) (8 x 8)
+-- vpot matrix --
+ 0.00 0.00 0.00 0.00 1.00 1.00 1.00 1.00
+ 0.00 0.00 0.00 0.00 1.00 1.00 1.00 1.00
+ 0.00 0.00 0.00 0.00 1.00 1.00 1.00 1.00
+ 0.00 0.00 0.00 0.00 1.00 1.00 1.00 1.00
+ 1.00 1.00 1.00 1.00 0.00 0.00 0.00 0.00
+ 1.00 1.00 1.00 1.00 0.00 0.00 0.00 0.00
+ 1.00 1.00 1.00 1.00 0.00 0.00 0.00 0.00
+ 1.00 1.00 1.00 1.00 0.00 0.00 0.00 0.00
+
+! Patch angular interaction width parameters sigmas_ang for each species
+-- sigmas_ang --
+ 0.300 0.300 0.300 0.300
+ 0.300 0.300 0.300 0.300
+
+! Colloid core diameter parameters sigma_LJ (2 x 2 matrix)
+-- sigma_LJ --
+ 1.000 1.000
+ 1.000 1.000
+

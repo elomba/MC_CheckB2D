@@ -1,0 +1,607 @@
+! AVBMC-1 configurational-bias moves with reversible cluster-aware proposals.
+MODULE mod_avbmc
+   Use set_precision
+   Use, Intrinsic :: iso_fortran_env, Only: error_unit
+   Implicit None
+   Integer :: nbrd = 0
+   Real(wp) :: last_avbmc_p_in = 0.0_wp, last_avbmc_p_out = 0.0_wp
+   Integer :: navbmc_in_att = 0, navbmc_in_acc = 0
+   Integer :: navbmc_out_att = 0, navbmc_out_acc = 0
+   ! Cumulative diagnostics: kernel (small/surface), direction (in/out), stage.
+   Integer, Parameter :: avbmc_nstages = 5
+   Integer(8) :: avbmc_counts(2,2,avbmc_nstages) = 0_8
+   Real(wp), Parameter :: avbmc_geometry_bias = 4.0_wp
+   Logical, Save :: avbmc_graph_checks_initialized = .False.
+   Logical, Save :: avbmc_graph_checks = .False.
+   Integer, Save :: avbmc_graph_check_from_step = 0
+   Type avbmc_graph
+      Integer, Allocatable :: count(:), offset(:), adj(:), component_size(:)
+      Real(wp), Allocatable :: asymmetry(:)
+   End Type avbmc_graph
+CONTAINS
+
+   ! Fixed 50:50 mixture of small-cluster and large-surface proposal kernels.
+   Subroutine attempt_avbmc_pair_moves(neighbors_in, offset_in, adjacency_in, cluster_mask_in, mc_step)
+      Use rundata, Only: avbmc, beta, avbmc_k_trials, avbmc_max_trials, &
+                         avbmc_target_types, avbmc_move_types, avbmc_p_in, avbmc_rbind, &
+                         rcl, cluster_threshold, bound_min_neighbors, asym_threshold
+      Use potential, Only: rangepp
+      Use configuration, Only: r, q, itype, Box, natoms, ndim
+      Use properties, Only: En_tot
+      Implicit None
+      Integer, Intent(In) :: neighbors_in(natoms), offset_in(natoms), adjacency_in(:)
+      Integer, Intent(In) :: cluster_mask_in(natoms)
+      Integer, Intent(In) :: mc_step
+      Integer :: k, m, i, t, j, nt, ni, no, chosen, kernel, direction
+      Integer, Allocatable :: targets(:), inside(:), outside(:)
+      Type(avbmc_graph) :: graph_x, graph_y
+      Real(dkind), Allocatable :: weights(:)
+      Real(wp), Allocatable :: energies(:), positions(:,:), orientations(:,:)
+      Real(wp) :: rbind, vin, vout, vbox, r_old(3), q_old(4), &
+                  e_old, e_eval, u, target_sum_x, target_sum_y, target_weight_x, &
+                  source_sum_x, source_sum_y, source_weight_x, source_weight_y
+      Real(dkind) :: wnew, wold, a, cumulative, en_before, proposal_ratio
+      Logical :: in_move, overlap, accepted_any
+      Interface
+         Subroutine calc_single_particle_energy(id_atom,r_pos,e_total,is_overlap,q_pos)
+            Use set_precision
+            Integer, Intent(In) :: id_atom
+            Real(wp), Intent(In) :: r_pos(3)
+            Real(wp), Intent(In), Optional :: q_pos(4)
+            Real(wp), Intent(Out) :: e_total
+            Logical, Intent(Out) :: is_overlap
+         End Subroutine
+      End Interface
+      If (.Not. avbmc) Return
+      rbind = avbmc_rbind
+      If (rbind <= 0.0_wp) rbind = 1.5_wp*rangepp
+      If (Any(rbind >= 0.5_wp*Box)) Stop 'AVBMC: rbind must be less than L/2 on every axis'
+      vbox = Product(Box)
+      vin = (4.0_wp/3.0_wp)*Acos(-1.0_wp)*rbind**3
+      vout = vbox-vin
+      Allocate(targets(natoms), inside(natoms), outside(natoms))
+      Allocate(weights(avbmc_k_trials), energies(avbmc_k_trials))
+      Allocate(positions(3,avbmc_k_trials), orientations(4,avbmc_k_trials))
+      graph_x%count = neighbors_in
+      graph_x%offset = offset_in
+      graph_x%adj = adjacency_in(1:Sum(neighbors_in))
+      If (.Not. avbmc_graph_checks_initialized) Call avbmc_initialize_graph_checks()
+      If (avbmc_graph_checks .And. mc_step >= avbmc_graph_check_from_step) &
+         Call avbmc_validate_graph(graph_x, cluster_mask_in, r, Box, rcl, mc_step, 0)
+      Call avbmc_classify_graph(graph_x, r, Box, cluster_mask_in, 0, [0.0_wp,0.0_wp,0.0_wp])
+      nt = 0
+      Do i = 1, natoms
+         If (avbmc_type_allowed(itype(i-1), avbmc_target_types)) Then
+            nt = nt+1
+            targets(nt) = i
+         End If
+      End Do
+      If (nt == 0) Stop 'AVBMC: no particles of target types'
+      accepted_any = .False.
+      Call Convert_CB_RU()
+      Do k = 1, avbmc_max_trials
+         Call Random_number(u)
+         kernel = 1
+         If (u >= 0.5_wp) kernel = 2
+         target_sum_x = 0.0_wp
+         Do i = 1, nt
+            target_sum_x = target_sum_x + avbmc_target_weight(kernel, targets(i), graph_x, &
+                                                               cluster_mask_in, cluster_threshold, &
+                                                               bound_min_neighbors, asym_threshold)
+         End Do
+         Call Random_number(u)
+         u = u*target_sum_x
+         t = targets(nt)
+         Do i = 1, nt
+            u = u-avbmc_target_weight(kernel, targets(i), graph_x, cluster_mask_in, &
+                                      cluster_threshold, bound_min_neighbors, asym_threshold)
+            If (u < 0.0_wp) Then
+               t = targets(i)
+               Exit
+            End If
+         End Do
+         target_weight_x = avbmc_target_weight(kernel, t, graph_x, cluster_mask_in, &
+                                               cluster_threshold, bound_min_neighbors, asym_threshold)
+         Call Random_number(u)
+         in_move = u < avbmc_p_in
+         direction = 2
+         If (in_move) direction = 1
+         avbmc_counts(kernel,direction,1) = avbmc_counts(kernel,direction,1)+1_8
+         If (in_move) Then
+            navbmc_in_att = navbmc_in_att+1
+         Else
+            navbmc_out_att = navbmc_out_att+1
+         End If
+         ni = 0; no = 0
+         Do i = 1, natoms
+            If (i == t) Cycle
+            If (.Not. avbmc_type_allowed(itype(i-1), avbmc_move_types)) Cycle
+            If (avbmc_is_inside(r((i-1)*ndim:(i-1)*ndim+2), &
+                                r((t-1)*ndim:(t-1)*ndim+2), Box, rbind)) Then
+               ni = ni+1; inside(ni) = i
+            Else
+               no = no+1; outside(no) = i
+            End If
+         End Do
+         If (in_move .and. no == 0) Cycle
+         If (.Not. in_move .and. ni == 0) Cycle
+         avbmc_counts(kernel,direction,2) = avbmc_counts(kernel,direction,2)+1_8
+         source_sum_x = 0.0_wp
+         If (in_move) Then
+            Do i = 1, no
+               source_sum_x = source_sum_x + avbmc_source_weight(kernel, .True., outside(i), graph_x, &
+                                                                  cluster_mask_in, cluster_threshold, &
+                                                                  bound_min_neighbors, asym_threshold)
+            End Do
+         Else
+            Do i = 1, ni
+               source_sum_x = source_sum_x + avbmc_source_weight(kernel, .False., inside(i), graph_x, &
+                                                                  cluster_mask_in, cluster_threshold, &
+                                                                  bound_min_neighbors, asym_threshold)
+            End Do
+         End If
+         Call Random_number(u)
+         u = u*source_sum_x
+         j = t
+         If (in_move) Then
+            Do i = 1, no
+               u = u-avbmc_source_weight(kernel, .True., outside(i), graph_x, cluster_mask_in, &
+                                          cluster_threshold, bound_min_neighbors, asym_threshold)
+               If (u < 0.0_wp) Then
+                  j = outside(i)
+                  Exit
+               End If
+            End Do
+            If (j == t) j = outside(no)
+         Else
+            Do i = 1, ni
+               u = u-avbmc_source_weight(kernel, .False., inside(i), graph_x, cluster_mask_in, &
+                                          cluster_threshold, bound_min_neighbors, asym_threshold)
+               If (u < 0.0_wp) Then
+                  j = inside(i)
+                  Exit
+               End If
+            End Do
+            If (j == t) j = inside(ni)
+         End If
+         source_weight_x = avbmc_source_weight(kernel, in_move, j, graph_x, cluster_mask_in, &
+                                                cluster_threshold, bound_min_neighbors, asym_threshold)
+         r_old = r((j-1)*ndim:(j-1)*ndim+2)
+         q_old = q((j-1)*4:(j-1)*4+3)
+         Call calc_single_particle_energy(j, r_old, e_old, overlap, q_old)
+         If (overlap) Stop 'AVBMC: overlap in old state'
+         wold = 1.0_wp
+         Do m = 2, avbmc_k_trials
+            Call avbmc_trial_position(r((t-1)*ndim:(t-1)*ndim+2), Box, rbind, .Not. in_move, positions(:,m))
+            Call avbmc_random_quaternion(orientations(:,m))
+            Call calc_single_particle_energy(j, positions(:,m), e_eval, overlap, orientations(:,m))
+            If (.Not. overlap) wold = wold+Exp(-Real(beta,dkind)*Real(e_eval-e_old,dkind))
+         End Do
+         wnew = 0.0_wp
+         Do m = 1, avbmc_k_trials
+            Call avbmc_trial_position(r((t-1)*ndim:(t-1)*ndim+2), Box, rbind, in_move, positions(:,m))
+            Call avbmc_random_quaternion(orientations(:,m))
+            Call calc_single_particle_energy(j, positions(:,m), energies(m), overlap, orientations(:,m))
+            weights(m) = 0.0_wp
+            If (.Not. overlap) weights(m) = Exp(-Real(beta,dkind)*Real(energies(m)-e_old,dkind))
+            wnew = wnew+weights(m)
+         End Do
+         If (wnew <= 0.0_wp .Or. wold <= 0.0_wp) Cycle
+         avbmc_counts(kernel,direction,3) = avbmc_counts(kernel,direction,3)+1_8
+         Call Random_number(u)
+         cumulative = 0.0_wp; chosen = avbmc_k_trials
+         Do m = 1, avbmc_k_trials
+            cumulative = cumulative+weights(m)
+            If (u*wnew < cumulative) Then
+               chosen = m; Exit
+            End If
+         End Do
+         Call avbmc_relocate_graph(graph_x, graph_y, j, positions(:,chosen), r, Box, cluster_mask_in, &
+                                   rcl, mc_step, k, t, kernel, direction)
+         target_sum_y = 0.0_wp
+         Do i = 1, nt
+            target_sum_y = target_sum_y + avbmc_target_weight(kernel, targets(i), graph_y, &
+                                                               cluster_mask_in, cluster_threshold, &
+                                                               bound_min_neighbors, asym_threshold)
+         End Do
+         source_weight_y = avbmc_source_weight(kernel, .Not. in_move, j, graph_y, cluster_mask_in, &
+                                                cluster_threshold, bound_min_neighbors, asym_threshold)
+         source_sum_y = source_weight_y
+         If (in_move) Then
+            Do i = 1, ni
+               source_sum_y = source_sum_y + avbmc_source_weight(kernel, .False., inside(i), graph_y, &
+                                                                  cluster_mask_in, cluster_threshold, &
+                                                                  bound_min_neighbors, asym_threshold)
+            End Do
+         Else
+            Do i = 1, no
+               source_sum_y = source_sum_y + avbmc_source_weight(kernel, .True., outside(i), graph_y, &
+                                                                  cluster_mask_in, cluster_threshold, &
+                                                                  bound_min_neighbors, asym_threshold)
+            End Do
+         End If
+         proposal_ratio = (Real(avbmc_target_weight(kernel,t,graph_y,cluster_mask_in,cluster_threshold, &
+                                bound_min_neighbors,asym_threshold),dkind)/Real(target_sum_y,dkind)) / &
+                          (Real(target_weight_x,dkind)/Real(target_sum_x,dkind)) * &
+                          (Real(source_weight_y,dkind)/Real(source_sum_y,dkind)) / &
+                          (Real(source_weight_x,dkind)/Real(source_sum_x,dkind))
+         If (in_move) Then
+            a = ((1.0_wp-avbmc_p_in)/avbmc_p_in)*(vin/vout)*proposal_ratio*wnew/wold
+         Else
+            a = (avbmc_p_in/(1.0_wp-avbmc_p_in))*(vout/vin)*proposal_ratio*wnew/wold
+         End If
+         Call Random_number(u)
+         If (u >= Min(1.0_dkind,a)) Cycle
+         avbmc_counts(kernel,direction,4) = avbmc_counts(kernel,direction,4)+1_8
+         If (energies(chosen) < e_old) &
+            avbmc_counts(kernel,direction,5) = avbmc_counts(kernel,direction,5)+1_8
+         If (in_move) Then
+            navbmc_in_acc = navbmc_in_acc+1
+         Else
+            navbmc_out_acc = navbmc_out_acc+1
+         End If
+         r((j-1)*ndim:(j-1)*ndim+2) = positions(:,chosen)
+         q((j-1)*4:(j-1)*4+3) = orientations(:,chosen)
+         Call update_single_particle_cell(j, r_old, positions(:,chosen))
+         En_tot = En_tot+energies(chosen)-e_old
+         graph_x = graph_y
+         If (avbmc_graph_checks .And. mc_step >= avbmc_graph_check_from_step) &
+            Call avbmc_validate_graph(graph_x, cluster_mask_in, r, Box, rcl, mc_step, k)
+         accepted_any = .True.
+      End Do
+      If (accepted_any) Then
+         Call repopulate_checkerboard_cells()
+         en_before = En_tot
+         Call CB_system_energy_GPU(1)
+         If (Abs(En_tot-en_before) > 1.0e-4_dkind*Max(1.0_dkind,Abs(En_tot))) Then
+            Write(*,'(A,ES12.4)') ' AVBMC host/GPU energy drift: ', En_tot-en_before
+         End If
+      End If
+   End Subroutine attempt_avbmc_pair_moves
+
+   Real(wp) Function avbmc_target_weight(kernel, i, graph, mask, threshold, min_neighbors, asym_threshold) Result(weight)
+      Integer, Intent(In) :: kernel, i, mask(:), threshold, min_neighbors
+      Real(wp), Intent(In) :: asym_threshold
+      Type(avbmc_graph), Intent(In) :: graph
+      weight = 1.0_wp
+      If (mask(i) == 0) Return
+      If (kernel == 1) Then
+         If (graph%component_size(i) >= 2 .And. graph%component_size(i) <= threshold .And. &
+             graph%count(i) >= min_neighbors) weight = weight+avbmc_geometry_bias
+      Else
+         If (graph%component_size(i) > threshold .And. graph%asymmetry(i) >= asym_threshold) &
+            weight = weight+avbmc_geometry_bias
+      End If
+   End Function avbmc_target_weight
+
+   Real(wp) Function avbmc_source_weight(kernel, in_source, i, graph, mask, threshold, min_neighbors, &
+                                           asym_threshold) Result(weight)
+      Integer, Intent(In) :: kernel, i, mask(:), threshold, min_neighbors
+      Logical, Intent(In) :: in_source
+      Real(wp), Intent(In) :: asym_threshold
+      Type(avbmc_graph), Intent(In) :: graph
+      weight = 1.0_wp
+      If (mask(i) == 0) Return
+      If (in_source) Then
+         If (graph%component_size(i) == 1) weight = weight+avbmc_geometry_bias
+      Else
+         If (kernel == 1) Then
+            If (graph%component_size(i) >= 2 .And. graph%component_size(i) <= threshold .And. &
+                graph%count(i) >= min_neighbors) weight = weight+avbmc_geometry_bias
+         Else
+            If (graph%component_size(i) > threshold .And. graph%asymmetry(i) >= asym_threshold) &
+               weight = weight+avbmc_geometry_bias
+         End If
+      End If
+   End Function avbmc_source_weight
+
+   Subroutine avbmc_classify_graph(graph, coords, box, mask, moved, newpos)
+      Use configuration, Only: natoms, ndim
+      Type(avbmc_graph), Intent(InOut) :: graph
+      Real(wp), Intent(In) :: coords(:), box(0:2), newpos(3)
+      Integer, Intent(In) :: mask(natoms), moved
+      Integer :: i, j, k, head, tail, nb
+      Integer :: queue(natoms)
+      Logical :: seen(natoms)
+      Real(wp) :: ri(3), rj(3), dr(3), vec(3), dist
+      If (Allocated(graph%component_size)) Deallocate(graph%component_size)
+      If (Allocated(graph%asymmetry)) Deallocate(graph%asymmetry)
+      Allocate(graph%component_size(natoms), graph%asymmetry(natoms))
+      graph%component_size = 1
+      graph%asymmetry = 0.0_wp
+      seen = .False.
+      Do i = 1, natoms
+         If (mask(i) == 0 .Or. seen(i)) Cycle
+         head = 1; tail = 1; queue(1) = i; seen(i) = .True.
+         Do While (head <= tail)
+            j = queue(head); head = head+1
+            Do k = graph%offset(j), graph%offset(j)+graph%count(j)-1
+               nb = graph%adj(k)
+               If (.Not. seen(nb)) Then
+                  tail = tail+1; queue(tail) = nb; seen(nb) = .True.
+               End If
+            End Do
+         End Do
+         graph%component_size(queue(1:tail)) = tail
+      End Do
+      Do i = 1, natoms
+         If (mask(i) == 0 .Or. graph%count(i) == 0) Cycle
+         ri = coords((i-1)*ndim:(i-1)*ndim+2)
+         If (i == moved) ri = newpos
+         vec = 0.0_wp
+         Do k = graph%offset(i), graph%offset(i)+graph%count(i)-1
+            j = graph%adj(k)
+            rj = coords((j-1)*ndim:(j-1)*ndim+2)
+            If (j == moved) rj = newpos
+            dr = rj-ri
+            dr = (dr-Anint(dr))*box(0:2)
+            dist = Sqrt(Sum(dr*dr))
+            If (dist > 0.0_wp) vec = vec+dr/dist
+         End Do
+         graph%asymmetry(i) = Sqrt(Sum(vec*vec))/Real(graph%count(i),wp)
+      End Do
+   End Subroutine avbmc_classify_graph
+
+   Subroutine avbmc_initialize_graph_checks()
+      Character(32) :: setting
+      Integer :: status, ios
+      setting = ''
+      Call Get_Environment_Variable('MCCB_AVBMC_GRAPH_CHECK', setting, status=status)
+      avbmc_graph_checks = status == 0 .And. &
+                           (Trim(Adjustl(setting)) == '1' .Or. Trim(Adjustl(setting)) == 'true')
+      If (avbmc_graph_checks) Then
+         setting = ''
+         Call Get_Environment_Variable('MCCB_AVBMC_GRAPH_CHECK_FROM_STEP', setting, status=status)
+         If (status == 0) Then
+            Read(setting,*,iostat=ios) avbmc_graph_check_from_step
+            If (ios /= 0 .Or. avbmc_graph_check_from_step < 0) &
+               Error Stop 'AVBMC: invalid graph check start step'
+         End If
+      End If
+      avbmc_graph_checks_initialized = .True.
+      If (avbmc_graph_checks) Write(*,'(A,I0)') ' AVBMC graph validation enabled from step ', &
+                                                   avbmc_graph_check_from_step
+   End Subroutine avbmc_initialize_graph_checks
+
+   ! Optional full validation at graph import and after accepted moves. Keep it
+   ! off in production because checking reciprocal edges adds work every call.
+   Subroutine avbmc_validate_graph(graph, mask, coords, box, rcl, mc_step, trial)
+      Use configuration, Only: natoms, ndim
+      Type(avbmc_graph), Intent(In) :: graph
+      Integer, Intent(In) :: mask(natoms), mc_step, trial
+      Real(wp), Intent(In) :: coords(:), box(0:2), rcl
+      Integer :: i, j, k, first, last, reverse_first, reverse_last
+      Real(wp) :: dr(3), distance
+      If (Size(graph%count) /= natoms .Or. Size(graph%offset) /= natoms) Then
+         Write(error_unit,*) 'AVBMC graph validation: wrong array sizes, step/trial', mc_step, trial
+         Error Stop 'AVBMC: invalid graph sizes'
+      End If
+      Do i = 1, natoms
+         first = graph%offset(i)
+         last = first+graph%count(i)-1
+         If (graph%count(i) < 0 .Or. first < 1 .Or. last > Size(graph%adj) .Or. &
+             (i == 1 .And. first /= 1)) Then
+            Write(error_unit,*) 'AVBMC graph validation: bad row, step/trial/node/count/offset/adj-size', &
+                                 mc_step, trial, i, graph%count(i), first, Size(graph%adj)
+            Error Stop 'AVBMC: invalid graph row'
+         End If
+         If (i > 1) Then
+            If (first /= graph%offset(i-1)+graph%count(i-1)) Then
+               Write(error_unit,*) 'AVBMC graph validation: bad offset, step/trial/node', mc_step, trial, i
+               Error Stop 'AVBMC: invalid graph offset'
+            End If
+         End If
+         If (mask(i) == 0 .And. graph%count(i) /= 0) Then
+            Write(error_unit,*) 'AVBMC graph validation: masked node has edges, step/trial/node', mc_step, trial, i
+            Error Stop 'AVBMC: masked graph node has edges'
+         End If
+         Do k = first, last
+            j = graph%adj(k)
+            If (j < 1 .Or. j > natoms) Then
+               Write(error_unit,*) 'AVBMC graph validation: invalid neighbor, step/trial/node/value', &
+                                    mc_step, trial, i, j
+               Error Stop 'AVBMC: invalid graph neighbor'
+            End If
+            If (j == i .Or. mask(j) == 0 .Or. Count(graph%adj(first:last) == j) /= 1) Then
+               Write(error_unit,*) 'AVBMC graph validation: self/duplicate/masked edge, step/trial/node/neighbor', &
+                                    mc_step, trial, i, j
+               Write(error_unit,*) 'AVBMC node adjacency:', graph%adj(first:last)
+               Error Stop 'AVBMC: invalid graph edge'
+            End If
+         End Do
+      End Do
+      If (graph%offset(natoms)+graph%count(natoms)-1 /= Size(graph%adj)) Then
+         Write(error_unit,*) 'AVBMC graph validation: adjacency length mismatch, step/trial', mc_step, trial
+         Error Stop 'AVBMC: invalid graph length'
+      End If
+      Do i = 1, natoms
+         Do k = graph%offset(i), graph%offset(i)+graph%count(i)-1
+            j = graph%adj(k)
+            reverse_first = graph%offset(j)
+            reverse_last = reverse_first+graph%count(j)-1
+            If (Count(graph%adj(reverse_first:reverse_last) == i) /= 1) Then
+               dr = coords((j-1)*ndim:(j-1)*ndim+2)-coords((i-1)*ndim:(i-1)*ndim+2)
+               dr = (dr-Anint(dr))*box(0:2)
+               distance = Sqrt(Sum(dr*dr))
+               Write(error_unit,*) 'AVBMC graph validation: asymmetric edge, step/trial/i/j', mc_step, trial, i, j
+               Write(error_unit,*) 'AVBMC distance/cutoff/delta:', distance, rcl, distance-rcl
+               Write(error_unit,*) 'AVBMC i adjacency:', graph%adj(graph%offset(i): &
+                                    graph%offset(i)+graph%count(i)-1)
+               Write(error_unit,*) 'AVBMC j adjacency:', graph%adj(reverse_first:reverse_last)
+               Error Stop 'AVBMC: asymmetric graph'
+            End If
+         End Do
+      End Do
+   End Subroutine avbmc_validate_graph
+
+   Subroutine avbmc_relocate_graph(old, new, moved, newpos, coords, box, mask, rcl, &
+                                   mc_step, trial, target, kernel, direction)
+      Use configuration, Only: natoms, ndim
+      Type(avbmc_graph), Intent(In) :: old
+      Type(avbmc_graph), Intent(InOut) :: new
+      Integer, Intent(In) :: moved, mask(natoms), mc_step, trial, target, kernel, direction
+      Real(wp), Intent(In) :: newpos(3), coords(:), box(0:2), rcl
+      Logical :: oldedge(natoms), newedge(natoms)
+      Integer :: i, k, j, cursor, forward_count, reverse_count
+      Real(wp) :: dr(3), old_distance, new_distance
+      oldedge = .False.; newedge = .False.
+      If (mask(moved) /= 0) Then
+         Do k = old%offset(moved), old%offset(moved)+old%count(moved)-1
+            oldedge(old%adj(k)) = .True.
+         End Do
+         Do i = 1, natoms
+            If (i == moved .Or. mask(i) == 0) Cycle
+            dr = newpos-coords((i-1)*ndim:(i-1)*ndim+2)
+            dr = (dr-Anint(dr))*box(0:2)
+            newedge(i) = Sum(dr*dr) < rcl*rcl
+         End Do
+      End If
+      If (Allocated(new%count)) Deallocate(new%count)
+      If (Allocated(new%offset)) Deallocate(new%offset)
+      If (Allocated(new%adj)) Deallocate(new%adj)
+      Allocate(new%count(natoms), new%offset(natoms))
+      new%count = old%count
+      Do i = 1, natoms
+         If (i == moved) Then
+            new%count(i) = Count(newedge)
+         Else
+            ! This assumes reciprocal, unique old adjacency. The diagnostic
+            ! below reports both directions if the assumption is violated.
+            new%count(i) = old%count(i)-Merge(1,0,oldedge(i))+Merge(1,0,newedge(i))
+         End If
+      End Do
+      new%offset(1) = 1
+      Do i = 2, natoms
+         new%offset(i) = new%offset(i-1)+new%count(i-1)
+      End Do
+      Allocate(new%adj(Sum(new%count)))
+      Do i = 1, natoms
+         cursor = new%offset(i)
+         If (i == moved) Then
+            Do j = 1, natoms
+               If (.Not. newedge(j)) Cycle
+               new%adj(cursor) = j; cursor = cursor+1
+            End Do
+         Else
+            Do k = old%offset(i), old%offset(i)+old%count(i)-1
+               j = old%adj(k)
+               If (j == moved) Cycle
+               new%adj(cursor) = j; cursor = cursor+1
+            End Do
+            If (newedge(i)) Then
+               new%adj(cursor) = moved; cursor = cursor+1
+            End If
+         End If
+         If (cursor /= new%offset(i)+new%count(i)) Then
+            forward_count = Count(old%adj(old%offset(moved):old%offset(moved)+old%count(moved)-1) == i)
+            reverse_count = Count(old%adj(old%offset(i):old%offset(i)+old%count(i)-1) == moved)
+            dr = coords((moved-1)*ndim:(moved-1)*ndim+2)-coords((i-1)*ndim:(i-1)*ndim+2)
+            dr = (dr-Anint(dr))*box(0:2)
+            old_distance = Sqrt(Sum(dr*dr))
+            dr = newpos-coords((i-1)*ndim:(i-1)*ndim+2)
+            dr = (dr-Anint(dr))*box(0:2)
+            new_distance = Sqrt(Sum(dr*dr))
+            Write(error_unit,*) 'AVBMC graph update mismatch: step/trial/kernel/direction/target/moved/node', &
+                                 mc_step, trial, kernel, direction, target, moved, i
+            Write(error_unit,*) 'AVBMC counts: old/node/new/filled', old%count(i), new%count(i), &
+                                 cursor-new%offset(i)
+            Write(error_unit,*) 'AVBMC edge multiplicities: moved->node/node->moved/new-edge', &
+                                 forward_count, reverse_count, newedge(i)
+            Write(error_unit,*) 'AVBMC distances: old/new/cutoff/delta-old', &
+                                 old_distance, new_distance, rcl, old_distance-rcl
+            Write(error_unit,*) 'AVBMC positions: moved-old/node/moved-proposed', &
+                                 coords((moved-1)*ndim:(moved-1)*ndim+2), &
+                                 coords((i-1)*ndim:(i-1)*ndim+2), newpos
+            Write(error_unit,*) 'AVBMC moved adjacency:', old%adj(old%offset(moved): &
+                                 old%offset(moved)+old%count(moved)-1)
+            Write(error_unit,*) 'AVBMC node adjacency:', old%adj(old%offset(i): &
+                                 old%offset(i)+old%count(i)-1)
+            Error Stop 'AVBMC: graph update mismatch'
+         End If
+      End Do
+      Call avbmc_classify_graph(new, coords, box, mask, moved, newpos)
+   End Subroutine avbmc_relocate_graph
+
+   Logical Function avbmc_type_allowed(kind, allowed)
+      Integer, Intent(In) :: kind, allowed(10)
+      avbmc_type_allowed = All(allowed == -1) .Or. Any(allowed == kind+1)
+   End Function avbmc_type_allowed
+
+   Logical Function avbmc_is_inside(pos, target, box, rbind)
+      Real(wp), Intent(In) :: pos(3), target(3), box(0:2), rbind
+      Real(wp) :: dr(3)
+      dr = pos-target
+      dr = (dr-Anint(dr))*box(0:2)
+      avbmc_is_inside = Sum(dr*dr) < rbind*rbind
+   End Function avbmc_is_inside
+
+   Subroutine avbmc_trial_position(target, box, rbind, inside, pos)
+      Real(wp), Intent(In) :: target(3), box(0:2), rbind
+      Logical, Intent(In) :: inside
+      Real(wp), Intent(Out) :: pos(3)
+      Real(wp) :: u(3), radius, theta, z
+      If (inside) Then
+         Call Random_number(u)
+         radius = rbind*u(1)**(1.0_wp/3.0_wp)
+         z = 2.0_wp*u(2)-1.0_wp
+         theta = 2.0_wp*Acos(-1.0_wp)*u(3)
+         pos(1) = target(1)+radius*Sqrt(1.0_wp-z*z)*Cos(theta)/box(0)
+         pos(2) = target(2)+radius*Sqrt(1.0_wp-z*z)*Sin(theta)/box(1)
+         pos(3) = target(3)+radius*z/box(2)
+         pos = pos-Floor(pos)
+      Else
+         Do
+            Call Random_number(pos)
+            If (.Not. avbmc_is_inside(pos,target,box,rbind)) Exit
+         End Do
+      End If
+   End Subroutine avbmc_trial_position
+
+   Subroutine avbmc_random_quaternion(quat)
+      Real(wp), Intent(Out) :: quat(4)
+      Real(wp) :: u(3), a, b, theta, phi
+      Call Random_number(u)
+      a = Sqrt(1.0_wp-u(1)); b = Sqrt(u(1))
+      theta = 2.0_wp*Acos(-1.0_wp)*u(2)
+      phi = 2.0_wp*Acos(-1.0_wp)*u(3)
+      quat = [b*Cos(phi), a*Sin(theta), a*Cos(theta), b*Sin(phi)]
+   End Subroutine avbmc_random_quaternion
+
+   Subroutine print_avbmc_stats(istep)
+      Integer, Intent(In) :: istep
+      Integer :: unit, kernel, direction, file_size
+      Logical :: exists
+      Character(len=3) :: direction_name
+      If (navbmc_in_att > 0) last_avbmc_p_in = Real(navbmc_in_acc, wp) / Real(navbmc_in_att, wp)
+      If (navbmc_out_att > 0) last_avbmc_p_out = Real(navbmc_out_acc, wp) / Real(navbmc_out_att, wp)
+      If (Mod(istep,100) /= 0) Return
+      file_size = 0
+      Inquire(File='avbmc_diagnostics.csv', Exist=exists, Size=file_size)
+      Open(Newunit=unit, File='avbmc_diagnostics.csv', Status='unknown', Position='append')
+      If (.Not. exists .Or. file_size == 0) Then
+         Write(unit,'(A)') 'step,kernel,direction,attempts,source_available,nonzero_trials,accepted,accepted_energy_down'
+      End If
+      Do kernel = 1, 2
+         Do direction = 1, 2
+            direction_name = 'out'
+            If (direction == 1) direction_name = 'in'
+            Write(unit,'(I0,",",I0,",",A,5(",",I0))') &
+               istep, kernel, Trim(direction_name), avbmc_counts(kernel,direction,1:avbmc_nstages)
+         End Do
+      End Do
+      Close(unit)
+   End Subroutine print_avbmc_stats
+
+   Subroutine avbmc_finalize()
+      ! Trial arrays are local allocatables and are released on return.
+      nbrd = 0
+      last_avbmc_p_in = 0.0_wp
+      last_avbmc_p_out = 0.0_wp
+      navbmc_in_att = 0
+      navbmc_in_acc = 0
+      navbmc_out_att = 0
+      navbmc_out_acc = 0
+      avbmc_counts = 0_8
+   End Subroutine avbmc_finalize
+
+END MODULE mod_avbmc

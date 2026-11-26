@@ -1,0 +1,4 @@
+src/build/
+bin/MCCB-gpu-*
+*.o
+*.mod
