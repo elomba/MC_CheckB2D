@@ -136,7 +136,7 @@ Program MCCB_gpu
 
    write(*,'(A)') c_blue // '========================================================================================' // c_reset
    write(*,'(A)') c_cyan // '                            MC_CheckB2D / LAMMPS SIMULATION ENGINE                            ' // c_reset
-   write(*,'(A)') c_cyan // '                                     Version 1.0                                        ' // c_reset
+   write(*,'(A)') c_cyan // '                                     Version 1.1                                        ' // c_reset
    write(*,'(A)') c_blue // '----------------------------------------------------------------------------------------' // c_reset
    write(*,'(A)') c_cyan // ' Authors: A. Diaz-Pozuelo, E. Lomba, and E.G. Noya (IQF-CSIC)                           ' // c_reset
    write(*,'(A)') c_cyan // ' Based on original CUDA-C MC code by E.G. Noya (https://github.com/evanoya/MC_GPU)       ' // c_reset
@@ -444,7 +444,7 @@ Program MCCB_gpu
             end if
          endif
          ! Autoadjust maximum displacement up to 0.4
-         If (displ_update) then
+         If (displ_update .and. (ndim_phys /= 2 .or. pot_int < 1 .or. i <= IEq)) then
             hmaxo=hmax
             if (prob_trans > 0.001d0) then
                hmax=hmax*dabs(prob_trans/0.4d0)
@@ -460,16 +460,20 @@ Program MCCB_gpu
             if(hmax > W_RU_min/2.d0 ) hmax =W_RU_min/2.d0
             if(hmax < 0.001d0 / box(0)) hmax = 0.001d0 / box(0)
             if (pot_int > 0) then
-               ! Autoadjust maximum rotation up to 0.5 radians
+               ! Autoadjust the rotation proposal width.
                omaxo=omax
                if (prob_rot > 0.001d0) then
                   omax=omax*dabs(prob_rot/0.4d00)
                else
                   omax=omax*0.8d0
                endif
-               if(omax/omaxo.gt.1.5d00) omax=omaxo*1.5d00
-               if(omax/omaxo.lt.0.5d00) omax=omaxo*0.5d00
-               if(omax.gt.0.5d0) omax=0.5d0
+               omax = min(omax, omaxo*1.5_wp)
+               omax = max(omax, omaxo*0.5_wp)
+               if (ndim_phys == 2) then
+                  omax = min(omax, acos(-1.0_wp))
+               else
+                  omax = min(omax, 0.5_wp)
+               endif
                if(omax < 0.01d0) omax = 0.01d0
             endif
             If (NpT) Then

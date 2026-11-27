@@ -1,0 +1,79 @@
+{
+  "status": "passed",
+  "ssp_4 LAMMPS vs NumPy PE": {
+    "measured": 17.5953766896024,
+    "reference": 17.595376689698192,
+    "passed": true
+  },
+  "ssp_4 raw site virial": {
+    "measured": 1.70449158885793,
+    "reference": 1.7044915976367034,
+    "passed": true
+  },
+  "ssp_4 GPU PE": {
+    "measured": 17.59545224,
+    "reference": 17.5953766896024,
+    "passed": true
+  },
+  "ssp_4 GPU pressure": {
+    "measured": 1.814311,
+    "reference": 1.8143087359723693,
+    "passed": true
+  },
+  "ssp_4 CPU PE": {
+    "measured": 17.59545603813604,
+    "reference": 17.5953766896024,
+    "passed": true
+  },
+  "ssp_3 LAMMPS vs NumPy PE": {
+    "measured": 31.2617979466984,
+    "reference": 31.261797946807086,
+    "passed": true
+  },
+  "ssp_3 raw site virial": {
+    "measured": 1.7478478667822,
+    "reference": 1.7478478755514002,
+    "passed": true
+  },
+  "ssp_3 GPU PE": {
+    "measured": 31.26185272,
+    "reference": 31.2617979466984,
+    "passed": true
+  },
+  "ssp_3 GPU pressure": {
+    "measured": 1.979691,
+    "reference": 1.9796888748997872,
+    "passed": true
+  },
+  "ssp_3 CPU PE": {
+    "measured": 31.26185311150039,
+    "reference": 31.2617979466984,
+    "passed": true
+  },
+  "sb_4 GPU PE": {
+    "measured": 5.98957464,
+    "reference": 5.989558752388919,
+    "passed": true
+  },
+  "sb_4 GPU pressure": {
+    "measured": 4.362232,
+    "reference": 4.362239677351038,
+    "passed": true
+  },
+  "sb_4 CPU PE": {
+    "measured": 5.989579141139984,
+    "reference": 5.989558752388919,
+    "passed": true
+  },
+  "input validation and quaternion projection": {
+    "passed": true
+  },
+  "SSP area moves and identity swaps": {
+    "area range": [
+      162.17195,
+      191.85863
+    ],
+    "accepted swaps": 11998,
+    "passed": true
+  }
+}

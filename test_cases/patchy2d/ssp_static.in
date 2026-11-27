@@ -1,0 +1,7 @@
+fix bodies all rigid/nve/small molecule
+fix plane all enforce2d
+compute pair_pressure all pressure NULL pair
+run 0
+variable energy equal pe
+variable raw equal c_pair_pressure
+print "STATIC_SSP ${energy} ${raw}"

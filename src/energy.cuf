@@ -712,7 +712,7 @@ End Subroutine calc_single_particle_energy
 
 ! ==============================================================================
 ! CPU ROUTINE: compute_virial_cpu
-! DESCRIPTION: Computes scalar virial W = sum_{i<j} r_ij * F(r_ij) and virial
+! DESCRIPTION: Computes the molecular virial W from unique particle pairs and virial
 ! pressure for all models (isotropic LJ/table and anisotropic LJG/SSP/SB) on CPU.
 ! ==============================================================================
 Subroutine compute_virial_cpu(W_tot, P_vir)
@@ -846,11 +846,7 @@ Subroutine compute_virial_cpu(W_tot, P_vir)
       End Do
    End Do
 
-   If (Ndim == 2) Then
-      P_vir = (real(Natoms, wp)*Temp + W_tot / 2.0_wp) / Vol
-   Else
-      P_vir = (real(Natoms, wp)*Temp + W_tot / ndim_phys) / Vol
-   End If
+   P_vir = (real(Natoms, wp)*Temp + W_tot / ndim_phys) / Vol
 End Subroutine compute_virial_cpu
 
 Subroutine compute_virial_isotropic_cpu(W_tot, P_vir)

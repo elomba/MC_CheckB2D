@@ -51,8 +51,8 @@ End Subroutine CB_system_energy_GPU
 ! SUBROUTINE: CB_system_virial_GPU
 ! ==============================================================================
 ! DESCRIPTION:
-!   Calculates the total virial sum W = sum_{i<j} r_ij * F(r_ij) and virial
-!   pressure using GPU acceleration for all systems (isotropic and anisotropic).
+!   Calculates the molecular virial W for each unique pair and the 2D pressure
+!   (N*T + W/2)/A. For rigid sites, W includes the constraint correction.
 ! ==============================================================================
 Subroutine CB_system_virial_GPU(W_tot, P_vir)
    Use set_precision

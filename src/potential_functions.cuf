@@ -364,6 +364,9 @@ module potential_functions
                   dy_patch = dy + py_j - py_i
                   dz_patch = dz + pz_j - pz_i
                   dist_patch = sqrt(dx_patch**2 + dy_patch**2 + dz_patch**2)
+                  ! Fixed patch offsets under area scaling give R_center . F_site.
+                  ! The atomistic site-pair virial plus the rigid constraint
+                  ! correction gives this same molecular excess virial in equilibrium.
                   rd_dot = dx * dx_patch + dy * dy_patch + dz * dz_patch
 
                   if (dist_patch > 1.0e-12_wp) then
@@ -544,6 +547,9 @@ module potential_functions
                   dy_patch = dy + py_j - py_i
                   dz_patch = dz + pz_j - pz_i
                   dist_patch = sqrt(dx_patch**2 + dy_patch**2 + dz_patch**2)
+                  ! Fixed patch offsets under area scaling give R_center . F_site.
+                  ! The atomistic site-pair virial plus the rigid constraint
+                  ! correction gives this same molecular excess virial in equilibrium.
                   rd_dot = dx * dx_patch + dy * dy_patch + dz * dz_patch
 
                   if (dist_patch > 1.0e-12_wp) then

@@ -1,0 +1,12 @@
+velocity all create ${temperature} ${seed} mom yes rot yes dist gaussian
+fix bodies all rigid/nvt/small molecule temp ${temperature} ${temperature} 0.5
+fix plane all enforce2d
+timestep 0.003
+thermo 5000
+run ${equilibration}
+variable energy equal pe/atoms
+# 'atoms' counts sites. Convert to energy per rigid particle.
+variable particle_energy equal v_energy*${sites}
+variable pressure equal press
+fix samples all ave/time 10 10 100 v_particle_energy v_pressure file series.dat
+run ${production}

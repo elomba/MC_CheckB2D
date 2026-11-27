@@ -1,0 +1,18 @@
+{
+  "status": "passed",
+  "ljg_4 GPU PE": {
+    "measured": 14.8879812,
+    "reference": 14.887937759909597,
+    "passed": true
+  },
+  "ljg_4 GPU pressure": {
+    "measured": 1.903063,
+    "reference": 1.9030625572398647,
+    "passed": true
+  },
+  "ljg_4 CPU PE": {
+    "measured": 14.88798005258286,
+    "reference": 14.887937759909597,
+    "passed": true
+  }
+}

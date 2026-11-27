@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -16,6 +17,7 @@ from hard_disks.reference import henderson
 from hard_disks.kolafa_rottner import Z_of_eta as kolafa_rottner
 from io_checks import atomic_data, check, data_plane
 from lj_lammps.reference import TEMPERATURE, block_stats, static
+from patchy2d import cases as patchy
 
 BASE = Path(__file__).resolve().parent
 BIN = Path(os.environ.get("MCCB_BIN", ROOT / "bin/MCCB-gpu-v3")).resolve()
@@ -47,9 +49,9 @@ def read_log(case, name):
     return ESCAPES.sub("", (case / name).read_text())
 
 
-def run(case, command, name):
+def run(case, command, name, *, env=None):
     with (case / name).open("w") as log:
-        result = subprocess.run(command, cwd=case, stdout=log, stderr=subprocess.STDOUT)
+        result = subprocess.run(command, cwd=case, stdout=log, stderr=subprocess.STDOUT, env=env)
     return result.returncode, read_log(case, name)
 
 
@@ -304,6 +306,10 @@ def hmc_host():
 
 
 def hs_host(test):
+    env = None
+    if test == "gr":
+        # Match the ten-shell log fit used by the independent replay reference.
+        env = dict(os.environ, MCCB_HS_NBINS="10", MCCB_HS_SHELL="0.0025", MCCB_HS_FIT="log1")
     for eta in (0.1, 0.3, 0.5):
         rho = 4*eta/math.pi
         case = work("hard_disks", f"host_{eta}")
@@ -311,7 +317,7 @@ def hs_host(test):
         if ISOLATED_RUN:
             source = BASE / "hard_disks" / "work" / f"host_{eta}" / "hs_frames.bin"
             shutil.copyfile(source, case / "hs_frames.bin")
-        code, log = run(case, [str(HOST), "hs_hist", "datos.nml"], "host.log")
+        code, log = run(case, [str(HOST), "hs_hist", "datos.nml"], "host.log", env=env)
         assert code == 0, log
         z = np.array([float(x) for x in re.findall(r"HS_BLOCK_PRESSURE\s+(\S+)", log)])/rho
         assert len(z) == 20
@@ -358,12 +364,32 @@ def examples(host=False):
         raise NoGPU(", ".join(unavailable))
 
 
+PATCHY_RUNNER = SimpleNamespace(work=work, run=run, mc=mc, HOST=HOST,
+                               mc_stats=mc_stats, comparison=comparison)
+
+
+def patchy_case(name, host=False):
+    if name.endswith("_static"):
+        results = patchy.static_checks(name, PATCHY_RUNNER, host)
+    elif name.endswith("_quad"):
+        results = patchy.quad_checks(name.split("_")[0].upper(), None if host else PATCHY_RUNNER)
+    elif name == "ssp_lammps":
+        results = patchy.lammps_checks(PATCHY_RUNNER, host)
+    else:
+        results = patchy.avbmc_checks(PATCHY_RUNNER, host)
+    RESULTS.update(results)
+
+
 TESTS = {"io": io_test, "lj_lammps": lj_test, "hard_disks": hard_disks, "gr": gr_test,
          "avbmc": lambda: move_test("avbmc"), "hmc": lambda: move_test("hmc"),
          "swap": lambda: move_test("swap"), "examples": examples}
 HOST_TESTS = {"io": lambda: io_test(host=True), "lj_lammps": lambda: lj_test(host=True),
               "hard_disks": lambda: hs_host("hard_disks"), "gr": lambda: hs_host("gr"),
               "avbmc": avbmc_host, "hmc": hmc_host, "examples": lambda: examples(host=True)}
+
+PATCHY_CASES = ("ssp_static", "ssp_quad", "ssp_lammps", "ljg_static", "ljg_quad", "ssp_avbmc")
+TESTS.update({name: (lambda name=name: patchy_case(name)) for name in PATCHY_CASES})
+HOST_TESTS.update({name: (lambda name=name: patchy_case(name, host=True)) for name in PATCHY_CASES})
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

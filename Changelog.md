@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.1] - 2026-11-27 (planar patchy models)
+
+- Added planar patch geometry and z-axis rotation moves for LJG, SSP, and SB. Quaternions retain their four-column format and `omax` is in radians. The reader validates patch directions and quaternions and rejects torsions in 2D.
+- SSP and SB use the molecular area virial for pressure. Planar patchy AVBMC uses uniform z-axis orientations.
+- Added static energy and virial comparisons, two-particle canonical quadrature, a rigid-body LAMMPS SSP reference, and an SSP AVBMC acceptance case.
+- Validation on the GPU (`test_cases/patchy2d/`): SSP energy against LAMMPS `run 0` (relative difference ~4e-6) and LJG against NumPy; exact two-particle quadrature for SSP and LJG (U, mutual orientation and bond alignment within 3 sigma; this tests the z-rotation proposal and detailed balance); 256-particle SSP NVT against LAMMPS 2D rigid-body MD (`U/N` -0.1240(5) vs -0.1239(7); `P` 0.9575(18) vs 0.9577(11)); AVBMC on/off agreement for SSP.
+- Patchy-model scope in 2D: no torsions, SSP rigid-body HMC unsupported. The "only validated for HS, LJ and TABLE" warning was removed.
+- Regression with the 1.1 binary: io, hard_disks, gr, avbmc, hmc, swap and examples pass. The short `lj_lammps` case reports the NVT pressure at rho=0.3 2.1 sigma above LAMMPS (0.5375 vs 0.5340); this short-run fluctuation is deterministic for the fixed seeds and is covered by the long multi-seed check (`test_cases/long`), where it agrees.
+- Known quirk inherited from 3D: `trajectory.lammpstrj` ends with a duplicate frame labelled `istep_ini+istep_fin`; the test readers skip it.
+
+---
+
 ## [1.0] - 2026-11-27 (2D port of MC_Checkerboard 2.9.2)
 
 ### Added

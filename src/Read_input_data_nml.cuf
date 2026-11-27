@@ -242,6 +242,7 @@ Subroutine Read_Input_Data
    Use set_precision
    Use rundata
    Use configuration, Only : ndim, ndim_phys
+   Use, Intrinsic :: ieee_arithmetic, Only: ieee_is_finite
    Use potential 
    Use utils
    Implicit None
@@ -294,6 +295,7 @@ Subroutine Read_Input_Data
 
    traj_format = 'netcdf'; data_file = 'data.atoms'
    imovie = .false.; displ_update = .false.; npt = .false.; Nvolf = 1; swap_moves = .false.; Nswap = 1; Nswapf = 1
+   omax = 0.5_wp
    sigp_factor = 0.1_wp; Rcp_factor = 0.3_wp; Rc_factor = 2.0_wp; epsp_factor = -1.0_wp; patch_radial_factor = 0.5_wp
    rcl = 1.8_wp; minPts = 2*ndim_phys+1; asym_threshold = 0.5_wp; ncluster = 0; cluster_types(:) = -1; avbmc = .false.
    avbmc_target_types = -1; avbmc_move_types = -1; avbmc_p_in = 0.5_wp; avbmc_rbind = -1.0_wp
@@ -382,8 +384,11 @@ Subroutine Read_Input_Data
       pot_int = 0
    end if
 
-   If (pot_int > 0) Then
-      Write(*,'(A)') 'WARNING: 2D is only validated for HS, LJ and TABLE. Patch rotations remain three-dimensional.'
+   If (ndim_phys == 2 .and. pot_int >= 1 .and. pot_int <= 3) Then
+      If (.not. ieee_is_finite(omax)) Error Stop '2D omax must be finite'
+      If (omax < 0.0_wp .or. omax > Acos(-1.0_wp)) Error Stop '2D omax must be between 0 and pi radians'
+   Else If (ndim_phys == 2 .and. pot_int > 3) Then
+      Write(*,'(A)') 'WARNING: this 2D interaction model has not been validated.'
    End If
 
    If (lammps) Then
@@ -679,7 +684,33 @@ Subroutine Read_Input_Data
 
       Do J = 0, Npart_types-1
          Indx = J * Nrb_sites_max*Ndim; Indx_tor = J * Nrb_sites_max; Indx_tor2 = J * Nrb_sites_max*Ntor_max
-         If( Nrb_sites(J) >= 2 ) Then 
+         If (ndim_phys == 2) Then
+            Do I = 0, Nrb_sites(J)-1
+               Do
+                  Read(20, '(A)', IOSTAT=ios) line
+                  If (ios /= 0) Error Stop 'Missing patch geometry'
+                  uline = Adjustl(line)
+                  If (Len_trim(uline) == 0 .or. uline(1:1) == '!' .or. uline(1:1) == '#') Cycle
+                  Exit
+               End Do
+               K = Scan(line, '!#')
+               If (K > 0) line(K:) = ''
+               Read(line,'(3F12.8)') px, py, pz
+               norm = Norm2([px, py])
+               If (.not. ieee_is_finite(norm) .or. norm <= 0.0_wp .or. .not. (Abs(pz) < 1.0e-6_wp)) Then
+                  Write(*,'(A,I0,A,I0,A)') 'Type ', J+1, ', patch ', I+1, &
+                       ': expected a nonzero planar patch vector with |z| < 1e-6'
+                  Error Stop 'Invalid planar patch geometry'
+               End If
+               Indx2 = Indx + I*Ndim
+               patch(Indx2:Indx2+2) = [px/norm, py/norm, 0.0_wp]
+               ref_tor_vec(Indx2:Indx2+2) = 0.0_wp
+               ! Legacy patch records can include a reference vector and a torsion count.
+               Read(line(37:),'(3F12.8,3x,I3)',IOSTAT=ios) px, py, pz, Ntor_angle(Indx_tor+I)
+               If (ios /= 0) Error Stop 'Invalid patch torsion fields'
+               If (Ntor_angle(Indx_tor+I) > 0) Error Stop 'torsions unsupported in 2D'
+            End Do
+         ElseIf( Nrb_sites(J) >= 2 ) Then
             Do I = 0, Nrb_sites(J)-1
                Indx2 = Indx + I*Ndim
                Do
@@ -950,11 +981,11 @@ Subroutine Read_init_conf
    Use, Intrinsic :: ieee_arithmetic, Only: ieee_is_finite
    Implicit None
    Integer :: i, Indx, id, ityp, eflag
-   Real(wp) :: den, x, y, sx, sy, sz, qw, qi, qj, qk
-   Real(dkind) :: z, z_min, z_max
+   Real(wp) :: den, x, y, sx, sy, sz
+   Real(dkind) :: z, z_min, z_max, quat(4), qnorm
    Real(wp) :: xlo, xhi, ylo, yhi
    Character(len=256) :: line
-   Integer :: ios, n_types_in_file
+   Integer :: ios, n_types_in_file, comment
 
    write(*,'(A)') char(27)//'[1;33m' // ' >>> Reading initial configuration (LAMMPS data format)...' // char(27)//'[0m'
    Open(21, file=trim(data_file), status='old', action='read')
@@ -1027,11 +1058,28 @@ Subroutine Read_init_conf
          If (pot_int < 1) Exit 
       End If
 
+      If (pot_int > 0) Then
+         comment = Index(line, '#')
+         If (comment > 0) line(comment:) = ''
+      End If
       If (trim(adjustl(line)) == 'Ellipsoids' .and. pot_int > 0) Then
          Do i = 1, natoms
-            read(21, *) id, sx, sy, sz, qw, qi, qj, qk
+            read(21, *) id, sx, sy, sz, quat
             Indx = (id - 1) * 4
-            q(Indx) = qw; q(Indx+1) = qi; q(Indx+2) = qj; q(Indx+3) = qk
+            If (ndim_phys == 2) Then
+               If (.not. All(ieee_is_finite(quat))) Error Stop 'Invalid input quaternion: expected finite components'
+               qnorm = Norm2(quat)
+               If (.not. ieee_is_finite(qnorm) .or. qnorm <= 0.0_dkind) &
+                  Error Stop 'Invalid input quaternion: expected finite nonzero norm'
+               quat = quat/qnorm
+               If (Any(Abs(quat(2:3)) >= 1.0e-4_dkind)) Then
+                  Write(*,'(A,I0)') 'Invalid planar quaternion for atom ', id
+                  Error Stop 'Input quaternions must be z-rotations with normalized |q1|, |q2| < 1e-4'
+               End If
+               quat(2:3) = 0.0_dkind
+               quat = quat/Norm2(quat)
+            End If
+            q(Indx:Indx+3) = Real(quat, wp)
          End Do
          Exit 
       End If

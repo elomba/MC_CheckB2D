@@ -1,10 +1,10 @@
 # MC_CheckB2D
 
-**Version 1.0** - GPU-accelerated Monte Carlo for two-dimensional particle systems in NVT and NpT. This port starts from MC_Checkerboard 2.9.2 and retains its CUDA Fortran checkerboard layout and three-coordinate file formats.
+**Version 1.1** - GPU-accelerated Monte Carlo for two-dimensional particle systems in NVT and NpT. This port starts from MC_Checkerboard 2.9.2 and retains its CUDA Fortran checkerboard layout and three-coordinate file formats.
 
 Particle centers move in the periodic xy plane. On input, all z coordinates must agree within `1e-6`. The input z bounds are ignored. The code recenters particles to exactly `z = 0` and uses z bounds `[-0.5, 0.5)` for every data file and trajectory. The internal scaled z coordinate is `0.5`. The cell grid is genuinely two-dimensional: one layer along z, eight neighbor cells per cell and four xy parity sets for the checkerboard.
 
-The 2D model scope is hard disks (`HS`), truncated shifted Lennard-Jones (`LJ`), and isotropic tabulated interactions (`TABLE`). Patchy models retain three-dimensional quaternion rotations and are experimental in the planar code. Hybrid MC uses LAMMPS in 2D for `TABLE` with an NVE integrator and `fix enforce2d`. SSP rigid-body HMC is unsupported.
+The 2D models include hard disks (`HS`), truncated shifted Lennard-Jones (`LJ`), isotropic tabulated interactions (`TABLE`), and planar patchy particles (`LJG`, `SSP`, and `SB`). Hybrid MC uses LAMMPS in 2D for `TABLE` with an NVE integrator and `fix enforce2d`. SSP rigid-body HMC is unsupported.
 
 ## Authors
 
@@ -50,9 +50,9 @@ Lennard-Jones reduced units are used. Potentials are truncated and shifted at ra
 ### Key Features
 
 - **GPU Acceleration**: CUDA Fortran implementation with checkerboard parallelization [1]
-- **Multiple Potentials**: Hard-sphere (HS, including non-additive mixtures), Lennard-Jones (LJ) mixtures, tabulated potentials (LAMMPS potential tables for isotropic n-component mixtures), and patchy (LJG / SSP) models
+- **Multiple Potentials**: Hard-sphere (HS, including non-additive mixtures), Lennard-Jones (LJ) mixtures, tabulated potentials (LAMMPS potential tables for isotropic n-component mixtures), and planar patchy (LJG / SSP / SB) models
 - **GPU-Accelerated Identity Swaps**: Massively parallel identity swap moves for multicomponent mixtures ($N_{\text{species}} \ge 2$, with trial species pairs chosen uniformly at random) across all potential models (Hard Spheres, Lennard-Jones/table, angular patchy, and site-site patchy) leveraging checkerboard cellular decomposition and long-range sublattice swaps [5]
-- **Anisotropic Interactions**: Lennard-Jones core with angular (patch-patch) and torsional terms
+- **Anisotropic Interactions**: Lennard-Jones core with angular or site-site patch interactions
 - **Multiple Ensembles**: Supports both NVT (canonical) and NpT (isothermal-isobaric)
 - **Aggregation Volume Bias MC (AVBMC)**: AVBMC-1 moves [3] with a fixed mixture of small-cluster and surface-biased proposals, exact forward/reverse selection factors, configurable Rosenbluth trials, and fixed-frequency scheduling
 - **Flexible Particle Models**: Up to 7 patches per particle with customizable geometries
@@ -253,7 +253,7 @@ After target selection, the code chooses an IN move with probability
 `avbmc_p_in` or an OUT move otherwise.
 For the chosen target, it counts eligible movable particles inside and outside
 a minimum-image disk of radius `avbmc_rbind` (default `1.5*rangepp`).
-Every attempt uses `avbmc_k_trials` position and uniform-quaternion trials in
+Every attempt uses `avbmc_k_trials` trials with positions and, for patchy particles, uniform planar angles in
 the destination area and the old state plus `K-1` trials in the source
 area. The full host pair energy includes the core and patch interactions.
 
@@ -324,7 +324,7 @@ All parameters are optional and have hard-coded defaults. In restart checkpoints
 
 ### MC Displacement Parameters
 - `hmax` - Maximum translation distance
-- `omax` - Maximum rotation angle
+- `omax` - Maximum patchy-particle rotation in radians, from 0 to $\pi$. Each trial draws an angle uniformly from $[-\mathrm{omax}, \mathrm{omax}]$ about z. The default is 0.5 radians. With `displ_update`, planar patchy translations and rotations are tuned during equilibration and their proposal widths are fixed during production.
 - `iscale = 0` or `1` - Square xy box with symmetric area proposals. `vmax(0)` is the full proposal width in area units.
 - `iscale = 2` - Independent proposals for Lx and Ly. `vmax(0:1)` are the full proposal widths in length units.
 - `vmax(2)` is ignored. In all modes $A=L_xL_y$, $\rho=N/A$, and the Metropolis log ratio is $-\beta(\Delta U+P\Delta A)+N\ln(A'/A)$.
@@ -368,6 +368,8 @@ For all simulated systems (both isotropic simple fluids and anisotropic patchy p
    For rigid patchy particles with off-center attractive interaction sites, the molecular virial conjugate to area scaling is:
    $$W = \sum_{i < j} \mathbf{R}_{ij} \cdot \mathbf{f}_{ij}^{\text{CM}} = \sum_{i < j} \left( w_{\text{core}}(r_{ij}) + \sum_{\alpha \in i} \sum_{\beta \in j} F_{\text{patch}}(d_{\alpha\beta}) \frac{\mathbf{R}_{ij} \cdot \mathbf{d}_{\alpha\beta}}{d_{\alpha\beta}} \right)$$
    where $\mathbf{d}_{\alpha\beta} = \mathbf{R}_{ij} + \mathbf{p}_{j,\beta} - \mathbf{p}_{i,\alpha}$, $F_{\text{patch}}(d) = -dV_{\text{patch}}/dd$, and $w_{\text{core}}(r) = -r dV_{\text{core}}/dr$ (WCA + tail for SSP, PHS for SB). Evaluated on GPU via `virialGPU_sitesite`.
+
+   LAMMPS forms the pair virial with the site separation $\mathbf{d}_{\alpha\beta}$ and includes the rigid-body constraint virial in its full MD pressure. In equilibrium the constraint contribution cancels the patch offsets in the pair virial and the rotational kinetic pressure. The resulting pressure uses the molecular center separation and the translational ideal term $\rho T$.
 
 #### GPU Checkerboard Identity Swaps (Multicomponent Mixtures, All Potentials)
 
@@ -432,6 +434,20 @@ Here $\xi = \text{idx\_real} - \lfloor\text{idx\_real}\rfloor$ is the fractional
 - **Flexible File Discovery**: The loader automatically recognizes separate pairwise files with prefix `table_file_mc` (e.g. `pot11.dat`, `pot12.dat`, `pot22.dat` or `mie11.dat`), case-insensitive keywords (e.g. `mie11`, `POT11`, `1_1`), as well as single unified table files containing all pair sections.
 - **Dynamic Interaction Range**: The cutoff for each pair $(i, j)$ is dynamically assigned from the table header $r_{\max}$, automatically establishing the checkerboard cell decomposition and interaction matrices without requiring manual `rangepp` or `sigma_LJ` definitions.
 
+#### Planar patch geometry
+
+LJG, SSP, and SB particles have a single orientation angle $\theta$ about the z
+axis. The input keeps the four quaternion columns, in the order
+$(\cos(\theta/2), 0, 0, \sin(\theta/2))$. Input quaternions must be finite and
+nonzero. After normalization, each of the two transverse components must
+have magnitude strictly below `1e-4`. The reader zeros these components and
+renormalizes the remaining pair.
+
+Each patch vector must have a nonzero xy projection and `abs(z) < 1e-6`.
+The reader normalizes the xy direction and sets its z component to zero.
+Positive torsion counts in patch records are rejected. SSP rigid-body HMC
+remains unsupported.
+
 #### Mathematical Formulation of LJG
 For colloid distance $r$:
 $$E_{ij}(r, \Omega_i, \Omega_j) = V_{\text{LJ}}(r) \cdot \left[ F^-(r) + V_{\text{ang,tor}}^{\max}(\Omega_i, \Omega_j) F^+(r) \right]$$
@@ -447,9 +463,7 @@ Where:
    * **Angular Alignment**:
      $$V_{\text{ang}}(\theta_1, \theta_2) = \exp\left( -\frac{\theta_1^2 + \theta_2^2}{\sigma_{ij}^{\text{ang}}} \right)$$
      Where $\theta_1$ (or $\theta_2$) is the angle between patch unit vector $\vec{p}_{i,\alpha}$ (or $\vec{p}_{j,\beta}$) and the intercolloid unit vector $\hat{r}_{ij}$ (or $-\hat{r}_{ij}$), and $\sigma_{ij}^{\text{ang}} = 2 \sigma_{\alpha}^{\text{ang}} \sigma_{\beta}^{\text{ang}}$ is the combined width.
-   * **Torsional Alignment** (if `bool_tor == 1`):
-     $$V_{\text{tor}}(\phi) = \max_k \left\{ \exp\left( -\frac{(\phi - \phi_{\alpha, k}^{\text{ref}})^2}{\sigma_{\text{tor}}} \right) \right\}$$
-     Where $\phi$ is the dihedral angle between the reference orientation vectors of patch $\alpha$ and patch $\beta$ projected onto the perpendicular plane, and $\phi_{\alpha, k}^{\text{ref}}$ are allowed torsional alignment angles.
+   * For 2D, the torsional factor $V_{\text{tor}}$ is one.
 
 #### Palaia parameter mapping
 
@@ -661,6 +675,8 @@ Computing resources provided by CSIC.
 ## Version History
 
 For a complete record see [Changelog.md](Changelog.md).
+
+- **V1.1** (November 2026) Planar LJG, SSP, and SB patchy models: rotations about z, validation against LAMMPS 2D rigid bodies and exact two-particle quadrature. See [patchy acceptance cases](test_cases/patchy2d/README.md).
 
 - **V1.0** (November 2026) First release of the 2D port of MC_Checkerboard 2.9.2.
   - True 2D cell structure (8 neighbor cells, 4 checkerboard sets), area-based NpT, 2D virial pressure, disk AVBMC, 2D DBSCAN, and LAMMPS `dimension 2` HMC for `TABLE`.

@@ -1,0 +1,15 @@
+units lj
+dimension 2
+boundary p p p
+atom_style molecular
+read_data rigid.data
+mass 1 1.0
+mass 2 0.1
+pair_style hybrid/overlay lj/cut ${rmin} cosine/squared ${rout}
+pair_coeff 1 1 lj/cut 1.0 1.0 ${rmin}
+pair_coeff 1 2 none
+pair_coeff 2 2 cosine/squared ${depth} ${rin} ${rout}
+pair_modify pair lj/cut shift yes
+neigh_modify exclude molecule/intra all
+comm_modify cutoff 2.0
+thermo_modify norm no

@@ -1,0 +1,32 @@
+{
+  "status": "passed",
+  "accepted 4129": {
+    "in": 413,
+    "out": 362,
+    "passed": true
+  },
+  "accepted 11267": {
+    "in": 424,
+    "out": 423,
+    "passed": true
+  },
+  "accepted 39233": {
+    "in": 403,
+    "out": 374,
+    "passed": true
+  },
+  "U/N": {
+    "measured": [
+      -0.41025281666666685,
+      0.0018925941245544126
+    ],
+    "reference": [
+      -0.41024742499999983,
+      0.002322352957805021
+    ],
+    "difference": -5.391666667020623e-06,
+    "combined SE": 0.0029958697870440918,
+    "relative error": 1.3142475341607873e-05,
+    "passed": true
+  }
+}

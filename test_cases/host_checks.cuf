@@ -6,7 +6,7 @@ Program host_checks
    Use properties, Only: en_tot
    Use Cell
    Use mod_clusters, Only: cluster_cell_row
-   Use mod_avbmc, Only: avbmc_trial_position, avbmc_graph, avbmc_relocate_graph
+   Use mod_avbmc, Only: avbmc_trial_position, avbmc_random_quaternion, avbmc_graph, avbmc_relocate_graph
    Use tools, Only: Get_Inverse_matrix, Convert_Box_Units, Get_edges_angles, System_energy, Write_movie
    Use netcdf_trajectory
    Use lammps_hmc_wrapper, Only: init_hmc_lammps, setup_lammps_system, close_hmc_lammps, &
@@ -14,6 +14,8 @@ Program host_checks
    Implicit None
    Character(16) :: mode
    Real(wp) :: virial, pressure, xy(2), target(3), candidate(3), delta(2), d2
+   Real(wp) :: trial_q(4), c, s
+   Real(dkind) :: orient_sum(4)
    Real(dkind) :: r2_sum, r2_sq_sum, initial_h, final_h
    Integer, Allocatable :: seed_words(:)
    Logical :: overlap
@@ -98,6 +100,17 @@ Program host_checks
       End Do
       Write(*,'(A,2ES24.15)') 'AVBMC_R2 ', r2_sum/n_trials, &
                              Sqrt((r2_sq_sum-r2_sum**2/n_trials)/(dble(n_trials)*(n_trials-1)))
+   Case ('patch_avbmc')
+      orient_sum = 0.0_dkind
+      Do i = 1, n_trials
+         Call avbmc_random_quaternion(trial_q)
+         If (Any(trial_q(2:3) /= 0.0_wp)) Error Stop 'Nonplanar AVBMC quaternion'
+         If (Abs(Norm2(trial_q)-1.0_wp) > 2e-6_wp) Error Stop 'AVBMC quaternion is not normalized'
+         c = trial_q(1)**2 - trial_q(4)**2
+         s = 2.0_wp*trial_q(1)*trial_q(4)
+         orient_sum = orient_sum + [c, s, c*c-s*s, 2.0_wp*c*s]
+      End Do
+      Write(*,'(A,4(1X,ES16.8))') 'AVBMC_ANGLE_MOMENTS', orient_sum/n_trials
    Case ('hmc')
       Call init_hmc_lammps(0)
       Call setup_lammps_system

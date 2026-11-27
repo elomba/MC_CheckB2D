@@ -221,6 +221,43 @@ contains
     Rnd_or(0) = xran1; Rnd_or(1) = xran2; Rnd_or(2) = xran3*ranh; Rnd_or(3) = xran4*ranh
   end subroutine genranor
 
+  attributes(device) subroutine propose_rotation(states, nstates, index, angle_max, q0, q1, q2, q3, w, x, y, z)
+    integer, value :: nstates, index
+    type(curandStateXORWOW), intent(inout) :: states(0:nstates-1)
+    real(wp), intent(in) :: angle_max, q0, q1, q2, q3
+    real(wp), intent(out) :: w, x, y, z
+    real(wp) :: half_angle, c, s, norm, random_q(0:3)
+    real(dkind) :: u
+
+    if (ndim_phys == 2) then
+      ! cuRAND returns (0,1]. Exclude 1 so both ends of the angle interval are open.
+      do
+        u = curand_uniform_double(states(index))
+        if (u < 1.0_dkind) exit
+      end do
+      half_angle = real((u - 0.5_dkind)*angle_max, wp)
+      c = cos(half_angle)
+      s = sin(half_angle)
+      w = c*q0 - s*q3
+      z = s*q0 + c*q3
+      norm = sqrt(w*w + z*z)
+      x = 0.0_wp
+      y = 0.0_wp
+    else
+      call genranor(states, nstates, index, random_q)
+      w = q0 + random_q(0)*angle_max
+      x = q1 + random_q(1)*angle_max
+      y = q2 + random_q(2)*angle_max
+      z = q3 + random_q(3)*angle_max
+      norm = sqrt(w*w + x*x + y*y + z*z)
+    end if
+    w = w/norm
+    x = x/norm
+    y = y/norm
+    z = z/norm
+  end subroutine propose_rotation
+
+
 ! ==============================================================================
   ! DEVICE FUNCTION: accumulate_cell_energy_angular (pot_int == 1)
   ! ==============================================================================
@@ -1268,7 +1305,9 @@ attributes(global) subroutine enerGPU(bool_tor, Ndim, Nat_Cell_Max, Ntot_Cell, N
 
   ! ==============================================================================
   ! KERNEL: virialGPU_sitesite (pot_int == 2 or 3, SSP / SB models)
-  ! DESCRIPTION: Computes pairwise virial sum for site-site patchy particles on GPU.
+  ! DESCRIPTION: Computes the area-scaling virial for rigid site-site particles.
+  ! Each force acts at a site, with the rigid constraint correction included
+  ! by contracting the force with the separation between particle centers.
   ! ==============================================================================
   attributes(global) subroutine virialGPU_sitesite(Ndim, Nat_Cell_Max, Ntot_Cell, Npatches_max, Ntypes, &
                                         sigp_factor, Rcp_factor, Rc_factor, &
@@ -2020,8 +2059,8 @@ attributes(device) subroutine evaluate_cell_interactions( &
         
         integer, shared :: Indx_Cell, Nat_Cell_ijk, itypei, Npatchesi
         real(wp) :: H11, H12, H13, H21, H22, H23, H31, H32, H33
-        real(wp) :: dx_neigh, dy_neigh, dz_neigh, norm, XJ, YJ, ZJ, prob
-        real(wp) :: Rnd_or(0:3), a, pi, dospi, e_old_inc, e_new_inc
+        real(wp) :: dx_neigh, dy_neigh, dz_neigh, XJ, YJ, ZJ, prob
+        real(wp) :: a, pi, dospi, e_old_inc, e_new_inc
         real(dkind) :: ener_new, ener_old, DE, de1
         real(wp) :: Q0_old, Q1_old, Q2_old, Q3_old, Qmove_0, Qmove_1, Qmove_2, Qmove_3
         
@@ -2059,10 +2098,8 @@ attributes(device) subroutine evaluate_cell_interactions( &
                                 Qmove_0 = Q0_old; Qmove_1 = Q1_old; Qmove_2 = Q2_old; Qmove_3 = Q3_old
                             else
                                 itras = 0; Dmove_x = Dx_old; Dmove_y = Dy_old; Dmove_z = Dz_old
-                                call genranor(RND_state, nstates, Indx_Rnd, Rnd_or)
-                                Qmove_0 = Q0_old + Rnd_or(0)*omax; Qmove_1 = Q1_old + Rnd_or(1)*omax; Qmove_2 = Q2_old + Rnd_or(2)*omax; Qmove_3 = Q3_old + Rnd_or(3)*omax
-                                norm = sqrt(Qmove_0*Qmove_0 + Qmove_1*Qmove_1 + Qmove_2*Qmove_2 + Qmove_3*Qmove_3)
-                                Qmove_0 = Qmove_0/norm; Qmove_1 = Qmove_1/norm; Qmove_2 = Qmove_2/norm; Qmove_3 = Qmove_3/norm
+                                call propose_rotation(RND_state, nstates, Indx_Rnd, omax, &
+                                     Q0_old, Q1_old, Q2_old, Q3_old, Qmove_0, Qmove_1, Qmove_2, Qmove_3)
                             end if
                             call rot_matrix(Q0_old,Q1_old,Q2_old,Q3_old,R1); call rot_matrix(Qmove_0,Qmove_1,Qmove_2,Qmove_3,R1N)
                         else
@@ -2204,8 +2241,8 @@ attributes(device) subroutine evaluate_cell_interactions( &
         
         integer, shared :: Indx_Cell, Nat_Cell_ijk, itypei, Npatchesi
         real(wp) :: H11, H12, H13, H21, H22, H23, H31, H32, H33
-        real(wp) :: dx_neigh, dy_neigh, dz_neigh, norm, XJ, YJ, ZJ, prob, rnd
-        real(wp) :: Rnd_or(0:3), pi, e_old_inc, e_new_inc
+        real(wp) :: dx_neigh, dy_neigh, dz_neigh, XJ, YJ, ZJ, prob, rnd
+        real(wp) :: pi, e_old_inc, e_new_inc
         real(dkind) :: ener_new, ener_old, DE, de1
         real(wp) :: Q0_old, Q1_old, Q2_old, Q3_old, Qmove_0, Qmove_1, Qmove_2, Qmove_3
         
@@ -2243,10 +2280,8 @@ attributes(device) subroutine evaluate_cell_interactions( &
                                 Qmove_0 = Q0_old; Qmove_1 = Q1_old; Qmove_2 = Q2_old; Qmove_3 = Q3_old
                             else
                                 itras = 0; Dmove_x = Dx_old; Dmove_y = Dy_old; Dmove_z = Dz_old
-                                call genranor(RND_state, nstates, Indx_Rnd, Rnd_or)
-                                Qmove_0 = Q0_old + Rnd_or(0)*omax; Qmove_1 = Q1_old + Rnd_or(1)*omax; Qmove_2 = Q2_old + Rnd_or(2)*omax; Qmove_3 = Q3_old + Rnd_or(3)*omax
-                                norm = sqrt(Qmove_0*Qmove_0 + Qmove_1*Qmove_1 + Qmove_2*Qmove_2 + Qmove_3*Qmove_3)
-                                Qmove_0 = Qmove_0/norm; Qmove_1 = Qmove_1/norm; Qmove_2 = Qmove_2/norm; Qmove_3 = Qmove_3/norm
+                                call propose_rotation(RND_state, nstates, Indx_Rnd, omax, &
+                                     Q0_old, Q1_old, Q2_old, Q3_old, Qmove_0, Qmove_1, Qmove_2, Qmove_3)
                             end if
                             call rot_matrix(Q0_old,Q1_old,Q2_old,Q3_old,R1); call rot_matrix(Qmove_0,Qmove_1,Qmove_2,Qmove_3,R1N)
                         else
@@ -2393,8 +2428,8 @@ attributes(device) subroutine evaluate_cell_interactions( &
         
         integer, shared :: Indx_Cell, Nat_Cell_ijk, itypei, Npatchesi
         real(wp) :: H11, H12, H13, H21, H22, H23, H31, H32, H33
-        real(wp) :: dx_neigh, dy_neigh, dz_neigh, norm, XJ, YJ, ZJ, prob
-        real(wp) :: Rnd_or(0:3), a, pi, dospi, e_old_inc, e_new_inc
+        real(wp) :: dx_neigh, dy_neigh, dz_neigh, XJ, YJ, ZJ, prob
+        real(wp) :: a, pi, dospi, e_old_inc, e_new_inc
         real(dkind) :: ener_new, ener_old, DE, de1
         real(wp) :: Q0_old, Q1_old, Q2_old, Q3_old, Qmove_0, Qmove_1, Qmove_2, Qmove_3
         
@@ -2435,10 +2470,8 @@ attributes(device) subroutine evaluate_cell_interactions( &
                                 Qmove_0 = Q0_old; Qmove_1 = Q1_old; Qmove_2 = Q2_old; Qmove_3 = Q3_old
                             else
                                 itras = 0; Dmove_x = Dx_old; Dmove_y = Dy_old; Dmove_z = Dz_old
-                                call genranor(RND_state, nstates, Indx_Rnd, Rnd_or)
-                                Qmove_0 = Q0_old + Rnd_or(0)*omax; Qmove_1 = Q1_old + Rnd_or(1)*omax; Qmove_2 = Q2_old + Rnd_or(2)*omax; Qmove_3 = Q3_old + Rnd_or(3)*omax
-                                norm = sqrt(Qmove_0*Qmove_0 + Qmove_1*Qmove_1 + Qmove_2*Qmove_2 + Qmove_3*Qmove_3)
-                                Qmove_0 = Qmove_0/norm; Qmove_1 = Qmove_1/norm; Qmove_2 = Qmove_2/norm; Qmove_3 = Qmove_3/norm
+                                call propose_rotation(RND_state, nstates, Indx_Rnd, omax, &
+                                     Q0_old, Q1_old, Q2_old, Q3_old, Qmove_0, Qmove_1, Qmove_2, Qmove_3)
                             end if
                             call rot_matrix(Q0_old,Q1_old,Q2_old,Q3_old,R1); call rot_matrix(Qmove_0,Qmove_1,Qmove_2,Qmove_3,R1N)
                         else
