@@ -7,12 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## 2D port
+## [1.0] - 2026-11-27 (2D port of MC_Checkerboard 2.9.2)
 
-- Use eight xy neighbor cells and four checkerboard sets with one compatibility cell along z. Preserve the three-coordinate layout and fixed z bounds of -0.5 to 0.5.
-- Use planar distances for DBSCAN and AVBMC graph updates. The default DBSCAN core threshold is five points, including the center particle.
-- Use area in NpT, reduced 2D virial pressure, annulus-normalized hard-disk contact pressure, and disk AVBMC proposals.
-- Run TABLE HMC in LAMMPS with two Maxwell velocity components and `fix enforce2d`. Add planar HS, LJ, and TABLE examples and acceptance scripts.
+### Added
+- Genuinely two-dimensional cell structure: one cell layer along z, 8 neighbor cells (instead of 26) and 4 checkerboard sets (instead of 8). Particle and trajectory records keep the three-coordinate layout with z = 0 and z bounds [-0.5, 0.5).
+- Area-based NpT (`iscale` 0/1: `vmax(0)` is an area step; `iscale=2`: independent Lx, Ly), reduced 2D virial pressure, annulus-normalized hard-disk contact pressure, disk-shaped AVBMC proposals, 2D DBSCAN (default `minPts` = 5).
+- LAMMPS HMC in 2D for `TABLE` (`dimension 2`, `fix enforce2d`, two Maxwell velocity components). SSP rigid-body HMC is rejected in 2D.
+- Examples `HS2D`, `LJ2D`, `TABLE2D` and acceptance scripts in `test_cases/` (LAMMPS for LJ and TABLE energies/averages, Kolafa-Rottner EoS for hard disks, g(r), AVBMC, swaps, HMC).
+- Environment variables `MCCB_HS_NBINS` (default 20), `MCCB_HS_SHELL` (default 0.0025 sigma) and `MCCB_HS_FIT` (`poly2` default, `poly1`, `log1`) for the hard-disk contact estimator.
+
+### Changed
+- Hard-disk pressure: contact value g(sigma+) from an ordinary-least-squares polynomial fit of g(r) instead of a log-linear fit. The log fit had a bias of about -1/(2n) per bin that scaled as 1/N (-0.78 % at N=576, -0.17 % at N=2304); the new estimator agrees with Kolafa-Rottner within about 1 sigma.
+- Version numbering restarts at 1.0 for this code base; the 3D history below is kept for reference.
+
+### Fixed
+- `run-data.dat` `E_per_atom` column showing `******` for hard spheres/disks. Not a format problem: the periodic (every 5*Nsave steps) GPU energy recomputation, executed after the random cell shift, flagged a pair at r = 0.9999992 sigma as overlapping (single-precision round-off of a pair accepted at contact by the move kernel) and set En_tot = 9e99, which overflowed the `f18.5` field until the next recomputation. For HS the energy is athermal, so `En_tot` is now kept at 0 after that diagnostic. (An overlap tolerance in the energy kernel was tried and rejected: it lets NpT volume moves ratchet the density up by about 3 %.)
+- Removed legacy empty 3D example directories.
+
+### Not validated
+- Patchy models (`LJG`, `SSP`) in 2D (a warning is printed).
+
+---
 
 ## [2.9.2] - 2026-11-26
 

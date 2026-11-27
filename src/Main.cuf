@@ -136,7 +136,7 @@ Program MCCB_gpu
 
    write(*,'(A)') c_blue // '========================================================================================' // c_reset
    write(*,'(A)') c_cyan // '                            MC_CheckB2D / LAMMPS SIMULATION ENGINE                            ' // c_reset
-   write(*,'(A)') c_cyan // '                                     Version 2.9.2                                      ' // c_reset
+   write(*,'(A)') c_cyan // '                                     Version 1.0                                        ' // c_reset
    write(*,'(A)') c_blue // '----------------------------------------------------------------------------------------' // c_reset
    write(*,'(A)') c_cyan // ' Authors: A. Diaz-Pozuelo, E. Lomba, and E.G. Noya (IQF-CSIC)                           ' // c_reset
    write(*,'(A)') c_cyan // ' Based on original CUDA-C MC code by E.G. Noya (https://github.com/evanoya/MC_GPU)       ' // c_reset
@@ -481,6 +481,10 @@ Program MCCB_gpu
          ! Doing this every 50 steps takes almost zero time but clears all FP32 noise
          If (mod(i, 5*Nsave) == 0) Then
             Call CB_system_energy_gpu(1)
+            ! Hard spheres are athermal (En_tot = 0). Single-precision round-off after the cell shift can
+            ! make a pair accepted at contact look overlapped (r ~ sigma*(1-1e-6)) and flag En_tot = 9e99,
+            ! which only corrupted the run-data output. Real overlaps are still trapped by the move kernels.
+            If (pot_int == -1) En_tot = 0.0_dkind
          EndIf
 
 

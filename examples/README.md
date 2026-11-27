@@ -16,4 +16,4 @@ for model in HS2D LJ2D TABLE2D; do
 done
 ```
 
-The 3D HS, LJ, LJG, SSP, TABLE mixture, and HMC examples belong to the MC_Checkerboard 2.9.2 baseline. The planar examples replace them in this repository. TABLE2D runs the LAMMPS leg on the CPU and the checkerboard moves on the CUDA device.
+The 3D examples of MC_Checkerboard 2.9.2 are not included. TABLE2D runs the LAMMPS leg on the CPU and the checkerboard moves on the CUDA device.

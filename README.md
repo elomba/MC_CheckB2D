@@ -1,8 +1,8 @@
 # MC_CheckB2D
 
-GPU-accelerated Monte Carlo for two-dimensional particle systems in NVT and NpT. This port starts from MC_Checkerboard 2.9.2 and retains its CUDA Fortran checkerboard layout and three-coordinate file formats.
+**Version 1.0** - GPU-accelerated Monte Carlo for two-dimensional particle systems in NVT and NpT. This port starts from MC_Checkerboard 2.9.2 and retains its CUDA Fortran checkerboard layout and three-coordinate file formats.
 
-Particle centers move in the periodic xy plane. On input, all z coordinates must agree within `1e-6`. The input z bounds are ignored. The code recenters particles to exactly `z = 0` and uses z bounds `[-0.5, 0.5)` for every data file and trajectory. The internal scaled z coordinate is `0.5`. The checkerboard uses eight neighbor cells and four xy parity sets. The compatibility z extent has one cell.
+Particle centers move in the periodic xy plane. On input, all z coordinates must agree within `1e-6`. The input z bounds are ignored. The code recenters particles to exactly `z = 0` and uses z bounds `[-0.5, 0.5)` for every data file and trajectory. The internal scaled z coordinate is `0.5`. The cell grid is genuinely two-dimensional: one layer along z, eight neighbor cells per cell and four xy parity sets for the checkerboard.
 
 The 2D model scope is hard disks (`HS`), truncated shifted Lennard-Jones (`LJ`), and isotropic tabulated interactions (`TABLE`). Patchy models retain three-dimensional quaternion rotations and are experimental in the planar code. Hybrid MC uses LAMMPS in 2D for `TABLE` with an NVE integrator and `fix enforce2d`. SSP rigid-body HMC is unsupported.
 
@@ -541,9 +541,9 @@ The checkerboard divides the periodic xy plane into an even grid of at least 4×
 - Four parity sets use `(ix mod 2, iy mod 2)`. Each sweep visits all four in shuffled order.
 - Each cell tracks eight adjacent xy neighbors with precomputed displacement vectors. The third vector component is zero.
 - The target cell width is about 1.1 times the maximum interaction range.
-- Particle and trajectory records retain three coordinates, with one compatibility cell along z.
+- Particle and trajectory records retain three coordinates (z = 0); the cell grid has a single layer along z and every z displacement in the cell map is zero.
 
-The stencil visits eight neighbor cells per active cell, a reduction of 69.2% from the embedded baseline. The self cell is handled separately.
+The stencil visits eight neighbor cells per active cell instead of the 26 of a 3D grid (a 69.2% reduction in neighbor-cell visits). The self cell is handled separately.
 
 ---
 
@@ -660,7 +660,17 @@ Computing resources provided by CSIC.
 
 ## Version History
 
-For a complete record of all versions and features, see [Changelog.md](Changelog.md).
+For a complete record see [Changelog.md](Changelog.md).
+
+- **V1.0** (November 2026) First release of the 2D port of MC_Checkerboard 2.9.2.
+  - True 2D cell structure (8 neighbor cells, 4 checkerboard sets), area-based NpT, 2D virial pressure, disk AVBMC, 2D DBSCAN, and LAMMPS `dimension 2` HMC for `TABLE`.
+  - Hard-disk contact pressure from an unbiased polynomial fit of g(r); tunable with `MCCB_HS_NBINS`, `MCCB_HS_SHELL`, `MCCB_HS_FIT` (`poly2` default, `poly1`, `log1`).
+  - Fixed spurious single-precision overlap flag in the periodic HS energy recomputation (`E_per_atom` overflow in `run-data.dat`; see Changelog).
+  - Validation: LAMMPS (LJ and tabulated energies and averages), Kolafa-Rottner hard-disk equation of state, g(r), AVBMC, swaps, HMC. Scripts in `test_cases/`.
+
+### Lineage: MC_Checkerboard (3D) history
+
+The entries below describe the 3D code this port derives from and are kept for reference.
 
 - **V2.8.10** (October 2026) Virial Force & Virial Pressure for All Isotropic Potentials (`HS`, `LJ`, `TABLE`)
   - **Analytical LJ Virial & Table Force Extraction**: Implemented analytical pairwise virial derivation for Lennard-Jones fluids ($w(r) = -r dV/dr = 24\epsilon[2(\sigma/r)^{12} - (\sigma/r)^6]$) and Catmull-Rom cubic spline force interpolation from column 4 of LAMMPS table files.
@@ -694,7 +704,7 @@ For a complete record of all versions and features, see [Changelog.md](Changelog
   - **Sanity Checks & Consistency**: Strict input validation enforcing `Npart_types >= 2` with fatal error termination on unsupported configurations.
   - **Contact Overlap Trap Fix**: Resolved exact-contact self-displacement rejection in Hard Sphere CUDA subsweep kernel.
   - **Hard-Sphere (HS) Potential & Virial Pressure**: Athermal HS potential (`pot_int = -1`) for additive/non-additive mixtures, multicomponent contact virial pressure extrapolation (`HS_Virial_Pressure`), and NetCDF stress embedding.
-  - **Namelist Parameters**: Added `swap_moves` and `Nswap` to `&MC_Params` and updated `examples/HS/datos.nml`.
+  - **Namelist Parameters**: Added `swap_moves` and `Nswap` to `&MC_Params` and updated `the HS example`.
 
 - **V2.4** (July/August 2026) Aggregation Volume Bias Monte Carlo (AVBMC) & CBMC Rosenbluth Scheme
   - Implemented AVBMC cluster association (bulk $\rightarrow V_{\text{in}}$) and dissociation ($V_{\text{in}} \rightarrow$ bulk) pair moves (`mod_avbmc.cuf`).
