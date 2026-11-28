@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.1] - 2026-11-28
+
+- Added `vmmc_alpha` (default 1.0, range [0, 1]) to `&Control_Params`: exponent of the VMMC pseudocluster size cap, P(cap >= n) = n^(-alpha). The default reproduces the validated 1.3 behaviour. Smaller values allow larger pseudoclusters (0 = no cap). Sampling validation for alpha < 1 is in progress (`MCCB_VMMC_ALPHA` in `test_cases/vmmc`).
+
+---
+
 ## [1.3] - 2026-11-27
 
 - Added host virtual-move Monte Carlo for LJ, TABLE, LJG and SSP, with reversible rigid xy maps, corrected pre-link balancing and independently scheduled AVBMC.

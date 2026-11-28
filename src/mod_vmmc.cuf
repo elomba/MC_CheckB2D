@@ -4,7 +4,7 @@ Module mod_vmmc
    Use set_precision
    Use configuration, Only: r, q, itype, Box, natoms, ndim
    Use potential, Only: rangeP, table_mc, table_rmin
-   Use rundata, Only: pot_int, beta, vmmc_nmoves, vmmc_dmax, vmmc_rotmax
+   Use rundata, Only: pot_int, beta, vmmc_nmoves, vmmc_dmax, vmmc_rotmax, vmmc_alpha
    Use properties, Only: En_tot
    Implicit None
    Private
@@ -82,7 +82,16 @@ Contains
 
          Call Random_number(draws)
          seed_atom = Int(draws(1)*natoms)
-         xi = draws(2)
+         ! Size cap n < 1/xi with xi drawn independently of the configuration; the same rule is
+         ! applied to the reverse move (same n), so detailed balance holds for any distribution of xi.
+         ! P(1/xi >= n) = n**(-alpha): alpha=1 gives the standard 1/n damping, alpha=0 no cap.
+         If (vmmc_alpha >= 1.0_wp) Then
+            xi = draws(2)
+         Else If (vmmc_alpha <= 0.0_wp) Then
+            xi = 0.0_dkind
+         Else
+            xi = draws(2)**(1.0_dkind/Real(vmmc_alpha,dkind))
+         End If
          rotation = draws(3) < 0.5_dkind
          pivot = r(seed_atom*ndim:seed_atom*ndim+1)
          If (rotation) Then

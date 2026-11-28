@@ -57,6 +57,7 @@ Subroutine Write_Input_File(istep)
       Write(21,*) "  vmmc_nmoves = ", vmmc_nmoves, ","
       Write(21,'(A,ES18.10,A)') "  vmmc_dmax = ", vmmc_dmax, ","
       Write(21,'(A,ES18.10,A)') "  vmmc_rotmax = ", vmmc_rotmax, ","
+      Write(21,'(A,ES18.10,A)') "  vmmc_alpha = ", vmmc_alpha, ","
    End If
    if (avbmc) then
       Write(21,*) "  avbmc = ", avbmc, ","
@@ -289,7 +290,7 @@ Subroutine Read_Input_Data
                               border_criterion, energy_threshold, energy_border_ratio, use_energy_ratio, avbmc_k_trials, avbmc_max_trials, &
                               n_avbmc, ncluster_init, cluster_threshold, bound_min_neighbors, &
                               avbmc_target_types, avbmc_move_types, avbmc_p_in, avbmc_rbind, &
-                              vmmc, n_vmmc, vmmc_nmoves, vmmc_dmax, vmmc_rotmax
+                              vmmc, n_vmmc, vmmc_nmoves, vmmc_dmax, vmmc_rotmax, vmmc_alpha
     ! MC_Params include:
     !   Nvolf: Frequency (in MC sweeps) of NpT volume moves (default 1)
     !   swap_moves: .true. / .false. (Enable GPU checkerboard identity swaps, binary mixtures)
@@ -413,6 +414,8 @@ Subroutine Read_Input_Data
          Error Stop 'VMMC: vmmc_dmax must be finite and positive'
       If (.Not. ieee_is_finite(vmmc_rotmax) .Or. vmmc_rotmax <= 0.0_wp .Or. vmmc_rotmax > Acos(-1.0_wp)) &
          Error Stop 'VMMC: vmmc_rotmax must be in (0,pi]'
+      If (.Not. ieee_is_finite(vmmc_alpha) .Or. vmmc_alpha < 0.0_wp .Or. vmmc_alpha > 1.0_wp) &
+         Error Stop 'VMMC: vmmc_alpha must be in [0,1]'
    End If
 
    If (ndim_phys == 2 .and. pot_int >= 1 .and. pot_int <= 3) Then

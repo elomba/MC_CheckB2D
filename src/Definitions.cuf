@@ -127,6 +127,7 @@ MODULE rundata
    Logical :: vmmc = .false.
    Integer :: n_vmmc = 10, vmmc_nmoves = 0
    Real(wp) :: vmmc_dmax = 0.2_wp, vmmc_rotmax = 0.3_wp
+   Real(wp) :: vmmc_alpha = 1.0_wp   ! pseudocluster size-cap exponent: P(cap >= n) = n**(-alpha); 1 = standard VMMC (D ~ 1/n), 0 = no cap
    Logical :: avbmc = .false.                          ! Flag for enabling Aggregation Volume Bias Monte Carlo (AVBMC) moves
    Character(len=32) :: border_criterion = 'asymmetry' ! Border point criterion: 'asymmetry' or 'energy'
    Real(wp) :: energy_threshold = -2.0_wp              ! Energy cutoff for surface/border atoms

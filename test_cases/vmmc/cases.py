@@ -269,6 +269,12 @@ def check_equilibrium(runner, host=False):
             for seed in STUDY_SEEDS:
                 case = runner.work("vmmc_sampling", f"{label}_{mode}_{seed}")
                 length, types, model = study_input(case, label, mode, seed, eq, steps, interval)
+                alpha = os.environ.get("MCCB_VMMC_ALPHA")
+                if alpha and mode != "plain":
+                    nml = (case / "datos.nml").read_text()
+                    nml, count = re.subn(r"(vmmc_rotmax\s*=\s*[^,\n]+,)", lambda m: m[1] + f" vmmc_alpha={alpha},", nml, count=1)
+                    assert count == 1, case
+                    (case / "datos.nml").write_text(nml)
                 n = len(types)
                 if host:
                     log = host_run(runner, case, "vmmc_reference" if mode == "plain" else "vmmc")

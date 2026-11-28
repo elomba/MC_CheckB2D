@@ -1,0 +1,67 @@
+--- a/src/Definitions.cuf
++++ b/src/Definitions.cuf
+@@ -127,6 +127,7 @@
+    Logical :: vmmc = .false.
+    Integer :: n_vmmc = 10, vmmc_nmoves = 0
+    Real(wp) :: vmmc_dmax = 0.2_wp, vmmc_rotmax = 0.3_wp
++   Real(wp) :: vmmc_alpha = 1.0_wp   ! pseudocluster size-cap exponent: P(cap >= n) = n**(-alpha); 1 = standard VMMC (D ~ 1/n), 0 = no cap
+    Logical :: avbmc = .false.                          ! Flag for enabling Aggregation Volume Bias Monte Carlo (AVBMC) moves
+    Character(len=32) :: border_criterion = 'asymmetry' ! Border point criterion: 'asymmetry' or 'energy'
+    Real(wp) :: energy_threshold = -2.0_wp              ! Energy cutoff for surface/border atoms
+--- a/src/Read_input_data_nml.cuf
++++ b/src/Read_input_data_nml.cuf
+@@ -57,6 +57,7 @@
+       Write(21,*) "  vmmc_nmoves = ", vmmc_nmoves, ","
+       Write(21,'(A,ES18.10,A)') "  vmmc_dmax = ", vmmc_dmax, ","
+       Write(21,'(A,ES18.10,A)') "  vmmc_rotmax = ", vmmc_rotmax, ","
++      Write(21,'(A,ES18.10,A)') "  vmmc_alpha = ", vmmc_alpha, ","
+    End If
+    if (avbmc) then
+       Write(21,*) "  avbmc = ", avbmc, ","
+@@ -289,7 +290,7 @@
+                               border_criterion, energy_threshold, energy_border_ratio, use_energy_ratio, avbmc_k_trials, avbmc_max_trials, &
+                               n_avbmc, ncluster_init, cluster_threshold, bound_min_neighbors, &
+                               avbmc_target_types, avbmc_move_types, avbmc_p_in, avbmc_rbind, &
+-                              vmmc, n_vmmc, vmmc_nmoves, vmmc_dmax, vmmc_rotmax
++                              vmmc, n_vmmc, vmmc_nmoves, vmmc_dmax, vmmc_rotmax, vmmc_alpha
+     ! MC_Params include:
+     !   Nvolf: Frequency (in MC sweeps) of NpT volume moves (default 1)
+     !   swap_moves: .true. / .false. (Enable GPU checkerboard identity swaps, binary mixtures)
+@@ -413,6 +414,8 @@
+          Error Stop 'VMMC: vmmc_dmax must be finite and positive'
+       If (.Not. ieee_is_finite(vmmc_rotmax) .Or. vmmc_rotmax <= 0.0_wp .Or. vmmc_rotmax > Acos(-1.0_wp)) &
+          Error Stop 'VMMC: vmmc_rotmax must be in (0,pi]'
++      If (.Not. ieee_is_finite(vmmc_alpha) .Or. vmmc_alpha < 0.0_wp .Or. vmmc_alpha > 1.0_wp) &
++         Error Stop 'VMMC: vmmc_alpha must be in [0,1]'
+    End If
+ 
+    If (ndim_phys == 2 .and. pot_int >= 1 .and. pot_int <= 3) Then
+--- a/src/mod_vmmc.cuf
++++ b/src/mod_vmmc.cuf
+@@ -4,7 +4,7 @@
+    Use set_precision
+    Use configuration, Only: r, q, itype, Box, natoms, ndim
+    Use potential, Only: rangeP, table_mc, table_rmin
+-   Use rundata, Only: pot_int, beta, vmmc_nmoves, vmmc_dmax, vmmc_rotmax
++   Use rundata, Only: pot_int, beta, vmmc_nmoves, vmmc_dmax, vmmc_rotmax, vmmc_alpha
+    Use properties, Only: En_tot
+    Implicit None
+    Private
+@@ -82,7 +82,16 @@
+ 
+          Call Random_number(draws)
+          seed_atom = Int(draws(1)*natoms)
+-         xi = draws(2)
++         ! Size cap n < 1/xi with xi drawn independently of the configuration; the same rule is
++         ! applied to the reverse move (same n), so detailed balance holds for any distribution of xi.
++         ! P(1/xi >= n) = n**(-alpha): alpha=1 gives the standard 1/n damping, alpha=0 no cap.
++         If (vmmc_alpha >= 1.0_wp) Then
++            xi = draws(2)
++         Else If (vmmc_alpha <= 0.0_wp) Then
++            xi = 0.0_dkind
++         Else
++            xi = draws(2)**(1.0_dkind/Real(vmmc_alpha,dkind))
++         End If
+          rotation = draws(3) < 0.5_dkind
+          pivot = r(seed_atom*ndim:seed_atom*ndim+1)
+          If (rotation) Then
