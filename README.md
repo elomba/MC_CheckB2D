@@ -1,6 +1,6 @@
 # MC_CheckB2D
 
-**Version 1.3** - GPU-accelerated Monte Carlo for two-dimensional particle systems in NVT and NpT. This port starts from MC_Checkerboard 2.9.2 and retains its CUDA Fortran checkerboard layout and three-coordinate file formats.
+**Version 1.3.1** - GPU-accelerated Monte Carlo for two-dimensional particle systems in NVT and NpT. This port starts from MC_Checkerboard 2.9.2 and retains its CUDA Fortran checkerboard layout and three-coordinate file formats.
 
 Particle centers move in the periodic xy plane. On input, all z coordinates must agree within `1e-6`. The input z bounds are ignored. The code recenters particles to exactly `z = 0` and uses z bounds `[-0.5, 0.5)` for every data file and trajectory. The internal scaled z coordinate is `0.5`. The cell grid is genuinely two-dimensional: one layer along z, eight neighbor cells per cell and four xy parity sets for the checkerboard.
 
@@ -310,7 +310,7 @@ when VMMC is enabled.
 | `vmmc_nmoves` | 0 | Attempts per batch. Zero uses the number of particles |
 | `vmmc_dmax` | 0.2 | Positive translation disk radius in simulation length units |
 | `vmmc_rotmax` | 0.3 | Maximum rotation angle in radians, in the interval (0, π] |
-| `vmmc_alpha` | 1.0 | Exponent of the pseudocluster size cap, P(cap ≥ n) = n^(−α), in [0, 1]. 1 is standard VMMC (1/n damping); 0 removes the cap (only moves of the whole system are rejected). The cap is drawn independently of the configuration and applied identically to the reverse move, so detailed balance holds for any α. Experimental for α < 1: only α = 1 is fully validated (see `patches/vmmc_alpha_validation.md`) |
+| `vmmc_alpha` | 1.0 | Exponent of the pseudocluster size cap, P(cap ≥ n) = n^(−α), in [0, 1]. 1 is standard VMMC (1/n damping); 0 removes the cap (only moves of the whole system are rejected). The cap is drawn independently of the configuration and applied identically to the reverse move, so detailed balance holds for any α. Experimental for α < 1: α = 1 is fully validated; α = 0.5 and 0 pass the LJ4 strong-binding sampling test against plain MC (see `patches/vmmc_alpha_validation.md`) |
 
 The seed is uniform over particles. Translations are uniform over the disk
 and rotations are uniform over the symmetric angle interval about the seed.
@@ -386,8 +386,14 @@ a 128-particle SSP mixture. Pairs are considered interacting when their pair ene
 is not exactly zero, so tabulated potentials with exactly-zero stretches inside the
 range, or very large energy steps, are not covered. The host random number
 generator is seeded from `seed`, so replicas with different seeds are independent.
-Speed-ups depend on the state point; see `test_cases/vmmc/README.md` for the
-coalescence benchmark.
+Speed-ups depend on the state point. In the 800-particle binary SSP benchmark
+(bond depth 8 kT, valence 4, 500,000 sweeps, two seeds) the largest bond component
+reaches half the system after 276,000 / 160,000 sweeps with MC+VMMC and 314,000 /
+201,000 with MC+AVBMC+VMMC, whereas plain MC and MC+AVBMC never get there
+(largest fraction below 0.10 at the end). VMMC therefore speeds up coalescence by at
+least 1.8-3.1x in sweeps and 1.6-2.9x in wall time (lower bounds, since plain MC
+did not coalesce within the run); the host VMMC costs about 8-13% extra wall time.
+See `test_cases/vmmc/README.md`.
 
 ### Identity Swap Moves (Multicomponent Mixtures)
 - `swap_moves` - Enable GPU-accelerated identity swap moves (`.true.` / `.false.`, default: `.false.`). Supported for multicomponent mixtures ($N_{\text{part\_types}} \ge 2$) across all interaction potentials: Hard Spheres (`HS`), Lennard-Jones (`LJ`), Tabulated potentials (`TABLE`), Angular Patchy (`LJG`), and Site-Site Patchy (`SSP`). In multicomponent systems ($N_{\text{species}} > 2$), the two distinct species involved in each swap attempt are chosen uniformly at random.
@@ -822,6 +828,7 @@ Computing resources provided by CSIC.
 
 For a complete record see [Changelog.md](Changelog.md).
 
+- **V1.3.1** (November 2026) `vmmc_alpha` (experimental for α < 1) and the 500,000-sweep VMMC efficiency benchmark.
 - **V1.3** (November 2026) Host virtual-move Monte Carlo, with corrected reverse-balanced linking and a binary SSP coarsening example.
 
 - **V1.2** (November 2026) Confined SO(3) orientations for LJG, SSP, and SB, signed LJG torsions, and new confined patch acceptance cases.

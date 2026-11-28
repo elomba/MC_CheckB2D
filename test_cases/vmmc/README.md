@@ -54,3 +54,14 @@ export PYTHONPATH="$PWD/test_cases"
 /usr/bin/python3 -m vmmc.explore bin_vmmc/explore
 /usr/bin/python3 -m vmmc.explore bin_vmmc/explore --depth 8 --steps 100000 --resume
 ```
+
+## Long efficiency run (500,000 sweeps, two seeds, H200 NVL)
+
+| mode | first event (sweeps), seed 1 / 2 | first event (wall s) | max largest fraction | wall s (end) |
+|---|---|---|---|---|
+| plain MC | none | none | 0.093 / 0.090 | 4770 / 4670 |
+| MC+AVBMC | none | none | 0.084 / 0.076 | 4790 / 4989 |
+| MC+VMMC | 276,000 / 159,800 | 2902 / 1583 | 0.965 / 0.938 | 5398 / 5185 |
+| MC+AVBMC+VMMC | 314,200 / 201,300 | 3310 / 2051 | 0.966 / 0.969 | 5340 / 5238 |
+
+First event is the first output at which the periodic bond graph winds or the largest component exceeds half the system. Host VMMC CPU time is 333-405 s per run (about 7-8% of wall time). Speed-ups over plain MC are lower bounds (plain MC did not coalesce in 500,000 sweeps): at least 1.8x and 3.1x in sweeps, 1.6x and 2.9x in wall time. Run with `MCCB_VMMC_BENCHMARK_STEPS=500000` and `MCCB_VMMC_EFF_SEEDS=<seed>`.
