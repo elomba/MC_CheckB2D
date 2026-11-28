@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3] - 2026-11-27
+
+- Added host virtual-move Monte Carlo for LJ, TABLE, LJG and SSP, with reversible rigid xy maps, corrected pre-link balancing and independently scheduled AVBMC.
+- Added an optional SSP WCA epsilon matrix and a four-patch binary Palaia–Šarić example with plain MC, AVBMC, VMMC and combined inputs.
+- Added host energy and canonical sampling checks, GPU integration cases, and a coarsening report for sweep and wall-clock comparisons.
+- Fixed: the host Fortran random number generator (VMMC, AVBMC, volume moves, identity swaps, cell shuffling) was never seeded from the input `seed`, so its stream was identical in every run (GPU move kernels were already seeded). It is now seeded deterministically from `seed` right after the input is read. Sampling distributions are unchanged, but trajectories of earlier versions are not reproducible bit for bit, and replicas of host-dominated sampling (e.g. VMMC-only runs with `Nmove=0`) were in fact the same trajectory. The same fix is in the 3D code as 2.9.4.
+- Validation on the GPU (`vmmc_sampling`, host RNG seeded): VMMC-only, MC+VMMC and MC+AVBMC+VMMC agree with plain MC within 3 sigma for two-particle SSP (12 seeds, also against exact Boltzmann quadrature), three-particle SSP, a four-particle strong-attraction LJ system (pseudoclusters of size > 2 are ~1.1 % of the attempts, ~6e4 accepted), the same system with a tabulated (`TABLE`) shifted LJ potential, and a 128-particle weak-binding SSP mixture. Not covered: tables with flat exactly-zero stretches inside the range, or with large steps.
+- Known limitation: the VMMC pair-interaction criterion is `energy /= 0`, so a pair whose energy is exactly zero inside the interaction range is treated as non-interacting.
+
+---
+
+## [1.2] - 2026-11-27
+
+- Added optional `orient_3d` for LJG, SSP, and SB. It enables full quaternion rotations and 3D patch geometry with particle centers confined to the periodic xy plane. Planar orientations remain the default.
+- Enabled signed LJG torsion modulation with explicit reference vectors, multiple preferred angles, input validation, and restart support. GPU and CPU energies and molecular virials use the same reference-vector convention.
+- Added confined static comparisons with LAMMPS and NumPy, a 3D reference binary comparison, two-particle SO(3) Sobol quadrature, and AVBMC, NpT, and swap acceptance cases.
+
+---
+
 ## [1.1] - 2026-11-27 (planar patchy models)
 
 - Added planar patch geometry and z-axis rotation moves for LJG, SSP, and SB. Quaternions retain their four-column format and `omax` is in radians. The reader validates patch directions and quaternions and rejects torsions in 2D.

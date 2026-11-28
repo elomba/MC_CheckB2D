@@ -1,0 +1,362 @@
+! Host virtual-move Monte Carlo, Whitelam et al., Soft Matter 5, 1251 (2009), Appendix A.
+Module mod_vmmc
+   Use, Intrinsic :: iso_fortran_env, Only: int64
+   Use set_precision
+   Use configuration, Only: r, q, itype, Box, natoms, ndim
+   Use potential, Only: rangeP, table_mc, table_rmin
+   Use rundata, Only: pot_int, beta, vmmc_nmoves, vmmc_dmax, vmmc_rotmax
+   Use properties, Only: En_tot
+   Implicit None
+   Private
+   Public :: vmmc_batch, vmmc_report
+   Real(dkind), Parameter :: pi = Acos(-1.0_dkind)
+   Integer(int64) :: attempts = 0, accepted = 0, cutoffs = 0, frustrated_moves = 0
+   Integer(int64), Allocatable :: attempted_sizes(:), accepted_sizes(:)
+   Real(dkind) :: batch_seconds = 0.0_dkind
+
+Contains
+
+   Subroutine vmmc_batch(changed)
+      Logical, Intent(Out) :: changed
+      Integer :: cells(2), ncell, i, trial, count, status
+      Integer :: head_limit
+      Integer, Allocatable :: head(:), next(:), previous(:), cell_of(:), members(:), in_cluster(:), frustrated(:)
+      Integer, Allocatable :: candidates(:), frustrated_atoms(:)
+      Real(wp), Allocatable :: mapped_r(:,:), mapped_q(:,:)
+      Real(dkind) :: cutoff, radius, pivot(2), shift(2), angle, c, s, ch, sh
+      Real(dkind) :: start_time, end_time
+      Logical :: rotation
+
+      Call cpu_time(start_time)
+      ! The host energy routines flag distances below 0.5 (or the table minimum)
+      ! as overlaps, including when that minimum is beyond a nominal pair cutoff.
+      cutoff = Max(0.5_dkind, Real(Maxval(rangeP),dkind))
+      If (table_mc) cutoff = Max(cutoff, Real(Maxval(table_rmin),dkind))
+      cutoff = cutoff+16.0_dkind*Epsilon(1.0_wp)*Maxval(Box(0:1))
+      head_limit = Ceiling(Sqrt(Real(natoms,dkind)))
+      cells = Max(1, Int(Min(Real(head_limit,dkind), Real(Box(0:1),dkind)/cutoff)))
+      ncell = Product(cells)
+      radius = 0.5_dkind*(Minval(Box(0:1))-cutoff)
+      Allocate(head(0:ncell-1), next(0:natoms-1), previous(0:natoms-1), cell_of(0:natoms-1))
+      Allocate(members(natoms), in_cluster(0:natoms-1), frustrated(0:natoms-1), candidates(natoms))
+      Allocate(mapped_r(3,0:natoms-1), mapped_q(4,0:natoms-1), frustrated_atoms(natoms))
+      If (.Not. Allocated(attempted_sizes)) Then
+         Allocate(attempted_sizes(natoms), accepted_sizes(natoms))
+         attempted_sizes = 0
+         accepted_sizes = 0
+      End If
+      head = -1
+      in_cluster = 0
+      frustrated = 0
+      Do i = 0, natoms-1
+         Call insert(i, cell_id(r(i*ndim:i*ndim+1)))
+      End Do
+
+      changed = .False.
+      Do trial = 1, Merge(vmmc_nmoves, natoms, vmmc_nmoves > 0)
+         Call attempt(count, status)
+         attempts = attempts+1
+         attempted_sizes(count) = attempted_sizes(count)+1
+         Select Case (status)
+         Case (1)
+            accepted = accepted+1
+            accepted_sizes(count) = accepted_sizes(count)+1
+            changed = .True.
+         Case (2)
+            cutoffs = cutoffs+1
+         Case (3)
+            frustrated_moves = frustrated_moves+1
+         End Select
+      End Do
+      Call cpu_time(end_time)
+      batch_seconds = batch_seconds+end_time-start_time
+
+   Contains
+
+      Subroutine attempt(n, outcome)
+         Integer, Intent(Out) :: n, outcome
+         Integer :: i, j, seed_atom, member, k, ncandidates, slot, key, nfrustrated
+         Real(dkind) :: draws(4), xi, pforward, preverse, delta, total_delta, log_ratio
+         Real(wp) :: old, moved, together, reverse_virtual
+         Logical :: overlap, can_map
+
+         Call Random_number(draws)
+         seed_atom = Int(draws(1)*natoms)
+         xi = draws(2)
+         rotation = draws(3) < 0.5_dkind
+         pivot = r(seed_atom*ndim:seed_atom*ndim+1)
+         If (rotation) Then
+            angle = (2.0_dkind*draws(4)-1.0_dkind)*vmmc_rotmax
+            c = Cos(angle)
+            s = Sin(angle)
+            ch = Cos(0.5_dkind*angle)
+            sh = Sin(0.5_dkind*angle)
+         Else
+            Call Random_number(angle)
+            angle = 2.0_dkind*pi*angle
+            shift = vmmc_dmax*Sqrt(draws(4))*[Cos(angle), Sin(angle)]/Box(0:1)
+            shift = Mod(shift,1.0_dkind)
+         End If
+         n = 1
+         outcome = 2
+         If (natoms == 1) Return
+         Call map_particle(seed_atom, can_map)
+         If (.Not. can_map) Return
+         members(1) = seed_atom
+         in_cluster(seed_atom) = trial
+
+         nfrustrated = 0
+         member = 1
+         Do While (member <= n)
+            i = members(member)
+            Call gather(cell_of(i), cell_of(i), ncandidates)
+            ! Process candidates in ID order so geometry and linked-list order do
+            ! not change the order of nonzero internal trials in the reverse move.
+            Do k = 2, ncandidates
+               key = candidates(k)
+               slot = k-1
+               Do While (slot >= 1)
+                  If (candidates(slot) <= key) Exit
+                  candidates(slot+1) = candidates(slot)
+                  slot = slot-1
+               End Do
+               candidates(slot+1) = key
+            End Do
+            Do k = 1, ncandidates
+               j = candidates(k)
+               If (in_cluster(j) == trial) Cycle
+               Call pair(i, j, .False., .False., old, overlap)
+               If (old == 0.0_wp) Cycle
+               Call pair(i, j, .True., .False., moved, overlap)
+               pforward = link_probability(Real(moved,dkind)-old)
+               If (uniform() >= pforward) Cycle
+
+               Call map_particle(j, can_map)
+               preverse = 0.0_dkind
+               If (can_map) Then
+                  Call pair(i, j, .True., .True., together, overlap)
+                  If (together /= 0.0_wp) Then
+                     Call pair(i, j, .False., .True., reverse_virtual, overlap)
+                     preverse = link_probability(Real(reverse_virtual,dkind)-together)
+                  End If
+               End If
+               If (uniform() < Min(1.0_dkind,preverse/pforward)) Then
+                  n = n+1
+                  ! Strict n < ceil(1/xi) gives a survival probability 1/n.
+                  ! The whole system is excluded by the same rule in both directions.
+                  If (n == natoms .Or. xi*n >= 1.0_dkind) Return
+                  members(n) = j
+                  in_cluster(j) = trial
+               Else If (frustrated(j) /= trial) Then
+                  nfrustrated = nfrustrated+1
+                  frustrated_atoms(nfrustrated) = j
+                  frustrated(j) = trial
+               End If
+            End Do
+            member = member+1
+         End Do
+
+         outcome = 3
+         If (Any(in_cluster(frustrated_atoms(1:nfrustrated)) /= trial)) Return
+         outcome = 0
+         total_delta = 0.0_dkind
+         log_ratio = 0.0_dkind
+         Do member = 1, n
+            i = members(member)
+            Call gather(cell_of(i), cell_id(mapped_r(1:2,i)), ncandidates)
+            Do k = 1, ncandidates
+               j = candidates(k)
+               If (in_cluster(j) == trial) Then
+                  If (j <= i) Cycle
+                  ! Rigid internal energies cancel analytically. Track the
+                  ! rounding of the stored coordinates in the accumulator
+                  ! so repeated rigid moves do not build up numerical drift.
+                  Call pair(i, j, .False., .False., old, overlap)
+                  Call pair(i, j, .True., .True., moved, overlap)
+                  If (overlap) Return
+                  total_delta = total_delta+Real(moved,dkind)-old
+                  Cycle
+               End If
+               Call pair(i, j, .False., .False., old, overlap)
+               Call pair(i, j, .True., .False., moved, overlap)
+               If (overlap) Return
+               delta = Real(moved,dkind)-old
+               total_delta = total_delta+delta
+
+               ! Eq. (15): exterior outright failures have log(q_f) =
+               ! -beta*I_old*max(delta,0) and log(q_r) =
+               ! -beta*I_new*max(-delta,0). The reverse exterior virtual
+               ! move restores the old pair. Internal successes have min(p_f,p_r)
+               ! in both directions, and internal failures have 1-min(p_f,p_r).
+               ! With I = (energy /= 0), both active endpoints cancel exactly.
+               ! If only one endpoint is active, min(delta,0) or max(delta,0)
+               ! gives the positive-energy crossover of Eq. (17).
+               If (old == 0.0_wp) Then
+                  log_ratio = log_ratio-Real(beta,dkind)*Max(delta,0.0_dkind)
+               Else If (moved == 0.0_wp) Then
+                  log_ratio = log_ratio-Real(beta,dkind)*Min(delta,0.0_dkind)
+               End If
+            End Do
+         End Do
+         If (Log(Max(Tiny(1.0_dkind),uniform())) >= Min(0.0_dkind,log_ratio)) Return
+
+         Do member = 1, n
+            i = members(member)
+            r(i*ndim:i*ndim+2) = mapped_r(:,i)
+            q(i*4:i*4+3) = mapped_q(:,i)
+            j = cell_id(mapped_r(1:2,i))
+            If (j == cell_of(i)) Cycle
+            If (previous(i) >= 0) Then
+               next(previous(i)) = next(i)
+            Else
+               head(cell_of(i)) = next(i)
+            End If
+            If (next(i) >= 0) previous(next(i)) = previous(i)
+            Call insert(i,j)
+         End Do
+         En_tot = En_tot+total_delta
+         outcome = 1
+      End Subroutine attempt
+
+      Subroutine map_particle(i, valid)
+         Integer, Intent(In) :: i
+         Logical, Intent(Out) :: valid
+         Real(dkind) :: xy(2), d(2), quat(4), rotated(4)
+
+         xy = r(i*ndim:i*ndim+1)
+         mapped_r(3,i) = r(i*ndim+2)
+         mapped_q(:,i) = q(i*4:i*4+3)
+         valid = .True.
+         If (rotation) Then
+            d = xy-pivot
+            d = (d-Anint(d))*Box(0:1)
+            ! The disk is invariant under reversal and prevents internal pairs
+            ! acquiring a different interacting periodic image under rotation.
+            valid = Norm2(d) < radius .Or. All(d == 0.0_dkind)
+            If (.Not. valid) Return
+            xy = pivot+[c*d(1)-s*d(2), s*d(1)+c*d(2)]/Box(0:1)
+            If (pot_int >= 1) Then
+               quat = mapped_q(:,i)
+               rotated = [ch*quat(1)-sh*quat(4), ch*quat(2)-sh*quat(3), &
+                          ch*quat(3)+sh*quat(2), ch*quat(4)+sh*quat(1)]
+               mapped_q(:,i) = Real(rotated/Norm2(rotated),wp)
+            End If
+         Else
+            xy = xy+shift
+         End If
+         mapped_r(1:2,i) = Modulo(Real(Modulo(xy,1.0_dkind),wp),1.0_wp)
+      End Subroutine map_particle
+
+      Subroutine pair(i, j, move_i, move_j, e, overlap)
+         Integer, Intent(In) :: i, j
+         Logical, Intent(In) :: move_i, move_j
+         Real(wp), Intent(Out) :: e
+         Logical, Intent(Out) :: overlap
+         Integer :: a, b
+         Real(wp) :: ra(3), rb(3), qa(4), qb(4)
+         Logical :: ma, mb
+
+         ! Match the pair ordering used in the full CPU recomputation.
+         a = Min(i,j)
+         b = Max(i,j)
+         ma = Merge(move_i,move_j,a == i)
+         mb = Merge(move_j,move_i,b == j)
+         ra = r(a*ndim:a*ndim+2)
+         rb = r(b*ndim:b*ndim+2)
+         If (ma) ra = mapped_r(:,a)
+         If (mb) rb = mapped_r(:,b)
+         If (pot_int < 1) Then
+            Call host_isotropic_pair(itype(a), itype(b), ra, rb, e, overlap)
+         Else
+            qa = q(a*4:a*4+3)
+            qb = q(b*4:b*4+3)
+            If (ma) qa = mapped_q(:,a)
+            If (mb) qb = mapped_q(:,b)
+            Call host_patch_pair(itype(a), itype(b), ra, rb, qa, qb, e, overlap)
+         End If
+      End Subroutine pair
+
+      Integer Function cell_id(xy) Result(cell)
+         Real(wp), Intent(In) :: xy(2)
+         Integer :: indices(2)
+         indices = Min(cells-1, Int(Modulo(xy,1.0_wp)*cells))
+         cell = indices(1)+cells(1)*indices(2)
+      End Function cell_id
+
+      Subroutine insert(i, cell)
+         Integer, Intent(In) :: i, cell
+         cell_of(i) = cell
+         previous(i) = -1
+         next(i) = head(cell)
+         If (head(cell) >= 0) previous(head(cell)) = i
+         head(cell) = i
+      End Subroutine insert
+
+      Subroutine gather(first, second, n)
+         Integer, Intent(In) :: first, second
+         Integer, Intent(Out) :: n
+         Integer :: centers(2), visited(18), nvisited, k, x, y, dx, dy, cell, j
+         centers = [first,second]
+         nvisited = 0
+         n = 0
+         Do k = 1, Merge(1,2,first == second)
+            x = Mod(centers(k),cells(1))
+            y = centers(k)/cells(1)
+            Do dy = -1, 1
+               Do dx = -1, 1
+                  cell = Modulo(x+dx,cells(1))+cells(1)*Modulo(y+dy,cells(2))
+                  If (Any(visited(1:nvisited) == cell)) Cycle
+                  nvisited = nvisited+1
+                  visited(nvisited) = cell
+                  j = head(cell)
+                  Do While (j >= 0)
+                     n = n+1
+                     candidates(n) = j
+                     j = next(j)
+                  End Do
+               End Do
+            End Do
+         End Do
+      End Subroutine gather
+
+   End Subroutine vmmc_batch
+
+   Real(dkind) Function link_probability(delta) Result(p)
+      Real(dkind), Intent(In) :: delta
+      Real(dkind) :: x
+      x = Max(0.0_dkind, Real(beta,dkind)*delta)
+      If (x < 1.0e-4_dkind) Then
+         p = x*(1.0_dkind-x*(0.5_dkind-x/6.0_dkind))
+      Else
+         p = 1.0_dkind-Exp(-x)
+      End If
+   End Function link_probability
+
+   Real(dkind) Function uniform() Result(u)
+      Call Random_number(u)
+   End Function uniform
+
+   Subroutine vmmc_report(step, histogram)
+      Integer, Intent(In) :: step
+      Logical, Intent(In), Optional :: histogram
+      Integer :: n, max_size
+
+      If (attempts == 0) Return
+      max_size = Size(attempted_sizes)
+      Do While (attempted_sizes(max_size) == 0)
+         max_size = max_size-1
+      End Do
+      Write(*,'(A,I0,A,I0,A,I0,A,F8.5,A,F9.4,A,I0,A,I0,A,I0,A,F12.5)') &
+         ' VMMC step=', step, ' attempts=', attempts, ' accepted=', accepted, &
+         ' acceptance=', Real(accepted,dkind)/attempts, ' mean_size=', &
+         Sum([(Real(n,dkind)*attempted_sizes(n), n=1,max_size)])/attempts, &
+         ' max_size=', max_size, ' cutoff=', cutoffs, ' frustrated=', frustrated_moves, &
+         ' cpu_seconds=', batch_seconds
+      If (.Not. Present(histogram)) Return
+      If (.Not. histogram) Return
+      Do n = 1, max_size
+         Write(*,'(A,3(1X,I0))') ' VMMC_SIZE', n, attempted_sizes(n), accepted_sizes(n)
+      End Do
+   End Subroutine vmmc_report
+
+End Module mod_vmmc

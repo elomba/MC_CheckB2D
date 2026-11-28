@@ -40,7 +40,7 @@ BUILDDIR = build/$(ARCH)
 OBJNAMES = Definitions.o potential_functions.o Read_input_data_nml.o Tools.o \
            Subsweep_Energy_CUDA.o InitializeCheckerboard.o MCsweep_Checkerboard.o \
            Shift_Cells.o CB_system_energy_gpu.o energy.o Volume_move.o \
-           UpdateCheckerboard.o netcdf_trajectory.o mod_avbmc.o mod_clusters.o \
+           UpdateCheckerboard.o netcdf_trajectory.o mod_avbmc.o mod_vmmc.o mod_clusters.o \
            lammps_hmc_wrapper.o Main.o
 OBJ = $(addprefix $(BUILDDIR)/,$(OBJNAMES))
 
@@ -122,7 +122,7 @@ $(BUILDDIR)/InitializeCheckerboard.o $(BUILDDIR)/MCsweep_Checkerboard.o: $(BUILD
 $(BUILDDIR)/Shift_Cells.o $(BUILDDIR)/CB_system_energy_gpu.o $(BUILDDIR)/UpdateCheckerboard.o: $(BUILDDIR)/Definitions.o $(BUILDDIR)/Subsweep_Energy_CUDA.o
 $(BUILDDIR)/energy.o: $(BUILDDIR)/Definitions.o $(BUILDDIR)/potential_functions.o $(BUILDDIR)/Tools.o
 $(BUILDDIR)/Volume_move.o: $(BUILDDIR)/Definitions.o $(BUILDDIR)/Subsweep_Energy_CUDA.o $(BUILDDIR)/Tools.o
-$(BUILDDIR)/netcdf_trajectory.o $(BUILDDIR)/mod_avbmc.o: $(BUILDDIR)/Definitions.o
+$(BUILDDIR)/netcdf_trajectory.o $(BUILDDIR)/mod_avbmc.o $(BUILDDIR)/mod_vmmc.o: $(BUILDDIR)/Definitions.o
 $(BUILDDIR)/mod_clusters.o: $(BUILDDIR)/Definitions.o $(BUILDDIR)/mod_avbmc.o $(BUILDDIR)/Subsweep_Energy_CUDA.o
 $(BUILDDIR)/lammps_hmc_wrapper.o: $(BUILDDIR)/Definitions.o $(BUILDDIR)/lammps.o
 $(BUILDDIR)/Main.o: $(filter-out $(BUILDDIR)/Main.o,$(OBJ)) $(BUILDDIR)/lammps.o

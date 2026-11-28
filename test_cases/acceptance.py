@@ -17,7 +17,8 @@ from hard_disks.reference import henderson
 from hard_disks.kolafa_rottner import Z_of_eta as kolafa_rottner
 from io_checks import atomic_data, check, data_plane
 from lj_lammps.reference import TEMPERATURE, block_stats, static
-from patchy2d import cases as patchy
+from patchy2d import cases as patchy, orient3d
+from vmmc import cases as vmmc
 
 BASE = Path(__file__).resolve().parent
 BIN = Path(os.environ.get("MCCB_BIN", ROOT / "bin/MCCB-gpu-v3")).resolve()
@@ -55,8 +56,8 @@ def run(case, command, name, *, env=None):
     return result.returncode, read_log(case, name)
 
 
-def mc(case, *, namelist="datos.nml", expect=None):
-    code, log = run(case, [str(BIN), namelist, "0"], "mc.log")
+def mc(case, *, namelist="datos.nml", expect=None, env=None):
+    code, log = run(case, [str(BIN), namelist, "0"], "mc.log", env=env)
     if expect:
         assert code and expect in log, f"{case}: expected {expect}. See mc.log."
         return log
@@ -390,6 +391,21 @@ HOST_TESTS = {"io": lambda: io_test(host=True), "lj_lammps": lambda: lj_test(hos
 PATCHY_CASES = ("ssp_static", "ssp_quad", "ssp_lammps", "ljg_static", "ljg_quad", "ssp_avbmc")
 TESTS.update({name: (lambda name=name: patchy_case(name)) for name in PATCHY_CASES})
 HOST_TESTS.update({name: (lambda name=name: patchy_case(name, host=True)) for name in PATCHY_CASES})
+
+ORIENT3D_CASES = {"orient3d_static_lammps": orient3d.static_checks,
+                  "orient3d_quad": orient3d.quad_checks, "orient3d_moves": orient3d.move_checks}
+TESTS.update({name: (lambda check=check: RESULTS.update(check(PATCHY_RUNNER, False)))
+              for name, check in ORIENT3D_CASES.items()})
+HOST_TESTS.update({name: (lambda check=check: RESULTS.update(check(PATCHY_RUNNER, True)))
+                   for name, check in ORIENT3D_CASES.items()})
+TESTS["orient3d_vs_3Dcode"] = lambda: RESULTS.update(orient3d.cross_checks(PATCHY_RUNNER))
+
+VMMC_CASES = {"vmmc_static": vmmc.static_checks, "vmmc_sampling": vmmc.check_equilibrium}
+TESTS.update({name: (lambda check=check: RESULTS.update(check(PATCHY_RUNNER)))
+              for name, check in VMMC_CASES.items()})
+HOST_TESTS.update({name: (lambda check=check: RESULTS.update(check(PATCHY_RUNNER, host=True)))
+                   for name, check in VMMC_CASES.items()})
+TESTS["vmmc_efficiency"] = lambda: RESULTS.update(vmmc.efficiency(PATCHY_RUNNER))
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

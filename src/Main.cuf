@@ -43,6 +43,7 @@
 
 Program MCCB_gpu
 
+   Use, Intrinsic :: iso_fortran_env, Only: int64
    Use set_precision
 
    Use configuration
@@ -56,6 +57,7 @@ Program MCCB_gpu
    Use cudafor                            ! Required for cudaEvent structures
    Use netcdf_trajectory
    Use mod_clusters
+   Use mod_vmmc, Only: vmmc_batch, vmmc_report
    Use mod_avbmc
    Use lammps_hmc_wrapper, only: init_hmc_lammps, execute_hmc_step, close_hmc_lammps
    Use mod_hs_virial_accum, only: mod_hs_virial_accum_dealloc
@@ -71,6 +73,8 @@ Program MCCB_gpu
    Real(wp) :: rnd_vec(ndim), prob_trans, prob_rot, prob_swap, W_RU_min, area_step_factor
    Real(wp) :: total_gpu_time
    Real(wp) :: P_HS
+   Logical :: vmmc_changed
+   Real(dkind) :: vmmc_energy
    Real(dkind) :: En_tot_old
    Logical :: overlap=.false.
 
@@ -84,7 +88,10 @@ Program MCCB_gpu
    Type(cudaEvent) :: startEvent, stopEvent
    Real(4)         :: gpu_time_ms, last_gpu_time_ms, diff_gpu_time_ms
    Real(wp)        :: cpu_time_now, last_cpu_time, diff_cpu_time
-   Integer         :: istat
+   Integer         :: istat, timing_status
+   Integer(int64) :: wall_start, wall_now, wall_rate
+   Character(1) :: timing_flag
+   Logical :: record_wall_time
    ! Control input args
    integer         :: devNum, argc
    character(len=2) :: deviceNumber
@@ -136,7 +143,7 @@ Program MCCB_gpu
 
    write(*,'(A)') c_blue // '========================================================================================' // c_reset
    write(*,'(A)') c_cyan // '                            MC_CheckB2D / LAMMPS SIMULATION ENGINE                            ' // c_reset
-   write(*,'(A)') c_cyan // '                                     Version 1.1                                        ' // c_reset
+   write(*,'(A)') c_cyan // '                                     Version 1.3                                        ' // c_reset
    write(*,'(A)') c_blue // '----------------------------------------------------------------------------------------' // c_reset
    write(*,'(A)') c_cyan // ' Authors: A. Diaz-Pozuelo, E. Lomba, and E.G. Noya (IQF-CSIC)                           ' // c_reset
    write(*,'(A)') c_cyan // ' Based on original CUDA-C MC code by E.G. Noya (https://github.com/evanoya/MC_GPU)       ' // c_reset
@@ -151,6 +158,18 @@ Program MCCB_gpu
    ! --------------------------------------------------------------------------
    write(*,'(A)') c_yellow // ' >>> Initializing System and Reading Data...' // c_reset
    Call Read_input_data
+   ! Seed the host RNG (VMMC, AVBMC, volume moves) from the input seed; before
+   ! this the host stream was identical in every run whatever 'seed' was.
+   Block
+      Integer :: nseed, is
+      Integer, Allocatable :: put(:)
+      Call Random_seed(size=nseed)
+      Allocate(put(nseed))
+      Do is = 1, nseed
+         put(is) = Int(Mod(seed*7919_8+104729_8*is, 2147483629_8))
+      End Do
+      Call Random_seed(put=put)
+   End Block
    if (argc < 3 .and. lammps_gpuid >= 0) then
       lammps_devNum = lammps_gpuid
    end if
@@ -329,6 +348,9 @@ Program MCCB_gpu
    last_gpu_time_ms = 0.0
    total_gpu_time = 0.0
 
+   Call Get_environment_variable('MCCB_SAMPLE_WALL_TIME', timing_flag, status=timing_status)
+   record_wall_time = timing_status == 0 .And. timing_flag == '1'
+   If (record_wall_time) Call System_clock(wall_start, wall_rate)
    call cpu_time(start)
    last_cpu_time = start
    istat = cudaEventRecord(startEvent, 0)
@@ -361,16 +383,18 @@ Program MCCB_gpu
          !   - Patchy models (pot_int >= 1): Nmove/2 translations + Nmove/2 rotations
          !     = Nmove total trial moves per particle per sweep.
          ! ====================================================================
-         Call MCsweep()
-         ! >>> ADD THIS FORCIBLE SYNC <<<
-         ! Ensure all GPU writes to Sphere_Cell are done before CPU touches it
-         istat = cudaDeviceSynchronize()
-         ! Randomly shift cell boundaries to avoid artifacts
-         Call Random_number(rnd)
-         disp(:) = rnd*disp_max(0:ndim_phys-1)
-         Call Random_number(rnd)
-         vec(:)  = vec_shift ( int(rnd*size(vec_shift,1))+1, :)
-         Call Shift_Cells(vec,disp)
+         If (.Not. vmmc .Or. Nmove /= 0) Then
+            Call MCsweep()
+            ! >>> ADD THIS FORCIBLE SYNC <<<
+            ! Ensure all GPU writes to Sphere_Cell are done before CPU touches it
+            istat = cudaDeviceSynchronize()
+            ! Randomly shift cell boundaries to avoid artifacts
+            Call Random_number(rnd)
+            disp(:) = rnd*disp_max(0:ndim_phys-1)
+            Call Random_number(rnd)
+            vec(:)  = vec_shift ( int(rnd*size(vec_shift,1))+1, :)
+            Call Shift_Cells(vec,disp)
+         End If
 
          ! Perform Identity Swap moves on GPU if enabled (multicomponent mixtures, all potentials)
          If (swap_moves .and. Npart_types >= 2 .and. mod(I, Nswapf) == 0) Then
@@ -392,6 +416,21 @@ Program MCCB_gpu
             Call Accumulate_HS_Virial_Histogram()
          EndIf
       end if
+
+      If (vmmc) Then
+         If (Mod(i,n_vmmc) == 0) Then
+            Call Convert_CB_RU
+            Call vmmc_batch(vmmc_changed)
+            If (vmmc_changed) Then
+               Call repopulate_checkerboard_cells()
+               vmmc_energy = En_tot
+               Call CB_system_energy_gpu(1)
+               If (Ecpu_check .And. Abs(En_tot-vmmc_energy) > 1.0e-4_dkind*Max(1.0_dkind,Abs(En_tot),0.05_dkind*Natoms)) &
+                  Write(*,'(A,I0,A,ES12.4)') ' VMMC host/GPU energy drift at step ', i, ': ', En_tot-vmmc_energy
+            End If
+         End If
+         If (Mod(i,Nsave) == 0) Call vmmc_report(i)
+      End If
 
       ! Accumulate averages and adjust parameters
       If (mod(i,Nsave)==0) Then
@@ -469,7 +508,7 @@ Program MCCB_gpu
                endif
                omax = min(omax, omaxo*1.5_wp)
                omax = max(omax, omaxo*0.5_wp)
-               if (ndim_phys == 2) then
+               if (.not. orient_3d) then
                   omax = min(omax, acos(-1.0_wp))
                else
                   omax = min(omax, 0.5_wp)
@@ -632,6 +671,11 @@ Program MCCB_gpu
          istat = cudaEventRecord(startEvent, 0)
       EndIf
 
+      If (record_wall_time .And. Mod(i,Nsave) == 0) Then
+         Call System_clock(wall_now)
+         Write(*,'(A,1X,I0,1X,F16.6)') 'WALL_SAMPLE', i, Real(wall_now-wall_start,dkind)/wall_rate
+      End If
+
       ! Write trajectory snapshots
       If( (i > istep_ini + Neq) .AND. (mod(i,Ndump)==0) ) Then
          Call Convert_CB_RU
@@ -757,6 +801,7 @@ Program MCCB_gpu
 
    call close_hmc_lammps()
    call clusters_dealloc()
+   If (vmmc) Call vmmc_report(i-1, histogram=.True.)
    call avbmc_finalize()
    if (allocated(avbmc_cluster_mask)) deallocate(avbmc_cluster_mask)
    call netcdf_trajectory_finalize()

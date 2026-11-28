@@ -1,10 +1,10 @@
 # MC_CheckB2D
 
-**Version 1.1** - GPU-accelerated Monte Carlo for two-dimensional particle systems in NVT and NpT. This port starts from MC_Checkerboard 2.9.2 and retains its CUDA Fortran checkerboard layout and three-coordinate file formats.
+**Version 1.3** - GPU-accelerated Monte Carlo for two-dimensional particle systems in NVT and NpT. This port starts from MC_Checkerboard 2.9.2 and retains its CUDA Fortran checkerboard layout and three-coordinate file formats.
 
 Particle centers move in the periodic xy plane. On input, all z coordinates must agree within `1e-6`. The input z bounds are ignored. The code recenters particles to exactly `z = 0` and uses z bounds `[-0.5, 0.5)` for every data file and trajectory. The internal scaled z coordinate is `0.5`. The cell grid is genuinely two-dimensional: one layer along z, eight neighbor cells per cell and four xy parity sets for the checkerboard.
 
-The 2D models include hard disks (`HS`), truncated shifted Lennard-Jones (`LJ`), isotropic tabulated interactions (`TABLE`), and planar patchy particles (`LJG`, `SSP`, and `SB`). Hybrid MC uses LAMMPS in 2D for `TABLE` with an NVE integrator and `fix enforce2d`. SSP rigid-body HMC is unsupported.
+The 2D models include hard disks (`HS`), truncated shifted Lennard-Jones (`LJ`), isotropic tabulated interactions (`TABLE`), and patchy particles with planar or full 3D orientations (`LJG`, `SSP`, and `SB`). Hybrid MC uses LAMMPS in 2D for `TABLE` with an NVE integrator and `fix enforce2d`. SSP rigid-body HMC is unsupported.
 
 ## Authors
 
@@ -50,11 +50,12 @@ Lennard-Jones reduced units are used. Potentials are truncated and shifted at ra
 ### Key Features
 
 - **GPU Acceleration**: CUDA Fortran implementation with checkerboard parallelization [1]
-- **Multiple Potentials**: Hard-sphere (HS, including non-additive mixtures), Lennard-Jones (LJ) mixtures, tabulated potentials (LAMMPS potential tables for isotropic n-component mixtures), and planar patchy (LJG / SSP / SB) models
+- **Multiple Potentials**: Hard-sphere (HS, including non-additive mixtures), Lennard-Jones (LJ) mixtures, tabulated potentials (LAMMPS potential tables for isotropic n-component mixtures), and patchy (LJG / SSP / SB) models with two orientation modes
 - **GPU-Accelerated Identity Swaps**: Massively parallel identity swap moves for multicomponent mixtures ($N_{\text{species}} \ge 2$, with trial species pairs chosen uniformly at random) across all potential models (Hard Spheres, Lennard-Jones/table, angular patchy, and site-site patchy) leveraging checkerboard cellular decomposition and long-range sublattice swaps [5]
 - **Anisotropic Interactions**: Lennard-Jones core with angular or site-site patch interactions
 - **Multiple Ensembles**: Supports both NVT (canonical) and NpT (isothermal-isobaric)
 - **Aggregation Volume Bias MC (AVBMC)**: AVBMC-1 moves [3] with a fixed mixture of small-cluster and surface-biased proposals, exact forward/reverse selection factors, configurable Rosenbluth trials, and fixed-frequency scheduling
+- **Virtual-Move MC (VMMC)**: Host pseudocluster translations and rotations with reverse-balanced links, independent of AVBMC
 - **Flexible Particle Models**: Up to 7 patches per particle with customizable geometries
 - **Adaptive MC Parameters**: Automatic adjustment of displacement parameters for optimal acceptance rates
 - **Temperature Annealing**: Linear temperature ramping capability
@@ -87,6 +88,7 @@ Lennard-Jones reduced units are used. Potentials are truncated and shifted at ra
 - `Definitions.cuf` - Module definitions (precision, configuration, potential, properties, cell structure)
 - `Main.cuf` - Main program with MC loop and simulation control
 - `mod_avbmc.cuf` - Aggregation Volume Bias MC (AVBMC) module with cluster-aware target/source selection and configurational bias
+- `mod_vmmc.cuf` - Host virtual-move Monte Carlo with linked-cell neighbor search
 
 #### Energy and Interactions
 - `energy.cuf` - CPU energy calculation for verification
@@ -253,9 +255,9 @@ After target selection, the code chooses an IN move with probability
 `avbmc_p_in` or an OUT move otherwise.
 For the chosen target, it counts eligible movable particles inside and outside
 a minimum-image disk of radius `avbmc_rbind` (default `1.5*rangepp`).
-Every attempt uses `avbmc_k_trials` trials with positions and, for patchy particles, uniform planar angles in
-the destination area and the old state plus `K-1` trials in the source
-area. The full host pair energy includes the core and patch interactions.
+Every attempt uses `avbmc_k_trials` trials in the destination area and the old
+state plus `K-1` trials in the source area. Patchy trials draw a uniform planar
+angle by default or a uniform 3D quaternion with `orient_3d=.true.`. The full host pair energy includes the core and patch interactions.
 
 Let `T_X(t)` be the normalized target-selection probability and `S_X(j)`
 the normalized source-selection probability for the chosen kernel and
@@ -287,6 +289,104 @@ DBSCAN lists without updating them for reverse moves. This affects results in
 `test_cases/ssp_avbmc_clusters_benchmark`, and any other run made with AVBMC
 before this fix. See `test_cases/avbmc_detailed_balance` for independent
 statistical checks.
+
+### Virtual-move Monte Carlo
+
+VMMC proposes rigid translations and rotations of pseudoclusters on the CPU.
+It works with LJ, TABLE, LJG and SSP in NVT and NpT. Each batch starts from the
+current checkerboard configuration and rebuilds the checkerboard if a move
+is accepted. AVBMC can run in the same simulation. Use VMMC when bonded
+groups need to diffuse together and AVBMC when particle attachment and
+detachment need more proposals. `Nmove=0` with `vmmc=.true.` gives
+VMMC-only sampling when AVBMC, swaps, area moves and HMC are off.
+
+Set these keys in `&Control_Params`. They are written to `input-restart.nml`
+when VMMC is enabled.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `vmmc` | `.false.` | Enable host pseudocluster moves |
+| `n_vmmc` | 10 | Positive interval in MC sweeps between batches |
+| `vmmc_nmoves` | 0 | Attempts per batch. Zero uses the number of particles |
+| `vmmc_dmax` | 0.2 | Positive translation disk radius in simulation length units |
+| `vmmc_rotmax` | 0.3 | Maximum rotation angle in radians, in the interval (0, π] |
+
+The seed is uniform over particles. Translations are uniform over the disk
+and rotations are uniform over the symmetric angle interval about the seed.
+Each map has probability 1/2. Both widths are fixed throughout the run.
+Rotations left-multiply each orientation by the same z-axis quaternion,
+including with `orient_3d`. These z-axis maps preserve particle tilt, so
+use ordinary quaternion rotations or AVBMC to sample tilt in confined SO(3)
+runs. The seed-centered lift for rotations is restricted
+to a disk of radius half the shortest xy edge minus half the maximum
+interaction range, with a rounding margin. This disk is invariant under
+the move and keeps the interaction image of every internal pair consistent.
+Translations wrap by the usual xy periodic boundaries.
+
+The algorithm uses the corrected pre-link and reverse-link procedure of
+Whitelam, Feng, Hagan and Geissler, *Soft Matter* **5**, 1251–1262 (2009),
+Appendix A. For an interacting old pair, a pre-link forms with
+$p_f=\max(0,1-e^{-\beta(u_{\rm virtual}-u_{\rm old})})$.
+It becomes a full link with probability $\min(1,p_r/p_f)$, where $p_r$ uses
+the inverse virtual move of the first particle from the state in which
+both particles have moved. A pre-link that fails the second test is
+frustrated. The move is rejected if any frustrated link still crosses the
+completed pseudocluster boundary. The same cutoff is used in each
+direction. Cluster sizes must be strictly below $\lceil1/\xi\rceil$ and
+below the total particle count, with $\xi$ uniform on (0,1). The strict
+cutoff gives survival probability $1/n_C$ for an otherwise eligible
+cluster of size $n_C$. The additional damping factor is $D(C)=1$.
+[Corrected algorithm, Appendix A](https://arxiv.org/abs/0806.3903)
+
+The implementation evaluates Eq. (15) in its reduced log form. For each
+cluster–environment pair let $\Delta=u_\nu-u_\mu$ and let $I_\mu,I_\nu$
+indicate nonzero pair energy in each state. Internal full and failed
+links cancel because their probabilities are $\min(p_f,p_r)$ and
+$1-\min(p_f,p_r)$ in both directions. After excluding frustrated
+exterior links, every exterior trial must fail outright. The reverse
+virtual move of an exterior pair restores its old energy, so the
+forward and reverse log failure probabilities are
+$-\beta I_\mu\max(\Delta,0)$ and $-\beta I_\nu\max(-\Delta,0)$.
+The log acceptance ratio is
+
+$$
+\log R=-\beta\sum_{i\in C,j\notin C}
+\left[\Delta - I_\mu \max(\Delta,0) + I_\nu\max(-\Delta,0)\right].
+$$
+
+Acceptance is $\min(1,R)$ after the cutoff, frustration and overlap checks.
+For two interacting endpoints the bracket vanishes. Entering positive
+energy from zero contributes a Boltzmann penalty, including for the
+finite WCA core. Leaving positive energy for zero gives the reciprocal.
+Crossing from zero into attraction or from attraction into zero cancels
+with the outright-failure ratio. This gives the positive-energy
+crossover product in Eq. (17). See Whitelam and Geissler, *J. Chem. Phys.*
+**127**, 154101 (2007), for the original move maps and cutoff.
+[Original VMMC study](https://arxiv.org/abs/cond-mat/0508100)
+
+The log prints cumulative attempts, acceptance, mean and maximum
+attempted size, cutoff and frustrated rejections, host batch CPU time,
+and a final attempted and accepted size histogram. Cutoff-rejected
+attempts contribute their size at early termination. With `Ecpu_check`,
+the code compares the incrementally updated host energy to the full GPU
+energy after the checkerboard rebuild.
+
+The [Palaia–Šarić example](examples/PALAIA2D_VMMC/README.md) provides one
+four-patch binary SSP configuration and inputs for plain MC, AVBMC, VMMC
+and both methods. The [VMMC acceptance cases](test_cases/vmmc/README.md)
+include static energy, canonical sampling and coarsening measurements.
+
+**Validation and limits.** In the GPU acceptance suite (`test_cases/vmmc/`)
+VMMC-only, MC+VMMC and MC+AVBMC+VMMC reproduce plain MC (energy, pressure,
+cluster-size and structure histograms within three standard errors) for
+two- to four-particle SSP and LJ systems (including exact two-particle quadrature
+and strong binding with pseudoclusters larger than two), a tabulated shifted LJ and
+a 128-particle SSP mixture. Pairs are considered interacting when their pair energy
+is not exactly zero, so tabulated potentials with exactly-zero stretches inside the
+range, or very large energy steps, are not covered. The host random number
+generator is seeded from `seed`, so replicas with different seeds are independent.
+Speed-ups depend on the state point; see `test_cases/vmmc/README.md` for the
+coalescence benchmark.
 
 ### Identity Swap Moves (Multicomponent Mixtures)
 - `swap_moves` - Enable GPU-accelerated identity swap moves (`.true.` / `.false.`, default: `.false.`). Supported for multicomponent mixtures ($N_{\text{part\_types}} \ge 2$) across all interaction potentials: Hard Spheres (`HS`), Lennard-Jones (`LJ`), Tabulated potentials (`TABLE`), Angular Patchy (`LJG`), and Site-Site Patchy (`SSP`). In multicomponent systems ($N_{\text{species}} > 2$), the two distinct species involved in each swap attempt are chosen uniformly at random.
@@ -324,7 +424,12 @@ All parameters are optional and have hard-coded defaults. In restart checkpoints
 
 ### MC Displacement Parameters
 - `hmax` - Maximum translation distance
-- `omax` - Maximum patchy-particle rotation in radians, from 0 to $\pi$. Each trial draws an angle uniformly from $[-\mathrm{omax}, \mathrm{omax}]$ about z. The default is 0.5 radians. With `displ_update`, planar patchy translations and rotations are tuned during equilibration and their proposal widths are fixed during production.
+- `omax` - Planar patchy trials draw an angle uniformly from
+  $[-\mathrm{omax}, \mathrm{omax}]$ about z, with `omax` in radians from 0
+  to $\pi$. With `orient_3d=.true.`, `omax` is the dimensionless amplitude of
+  a quaternion perturbation, from 0 to 0.5. The default is 0.5 in either mode.
+  With `displ_update`, patchy translations and rotations are tuned during
+  equilibration and proposal widths are fixed during production.
 - `iscale = 0` or `1` - Square xy box with symmetric area proposals. `vmax(0)` is the full proposal width in area units.
 - `iscale = 2` - Independent proposals for Lx and Ly. `vmax(0:1)` are the full proposal widths in length units.
 - `vmax(2)` is ignored. In all modes $A=L_xL_y$, $\rho=N/A$, and the Metropolis log ratio is $-\beta(\Delta U+P\Delta A)+N\ln(A'/A)$.
@@ -436,7 +541,7 @@ Here $\xi = \text{idx\_real} - \lfloor\text{idx\_real}\rfloor$ is the fractional
 
 #### Planar patch geometry
 
-LJG, SSP, and SB particles have a single orientation angle $\theta$ about the z
+With the default `orient_3d=.false.`, LJG, SSP, and SB particles have a single orientation angle $\theta$ about the z
 axis. The input keeps the four quaternion columns, in the order
 $(\cos(\theta/2), 0, 0, \sin(\theta/2))$. Input quaternions must be finite and
 nonzero. After normalization, each of the two transverse components must
@@ -445,8 +550,44 @@ renormalizes the remaining pair.
 
 Each patch vector must have a nonzero xy projection and `abs(z) < 1e-6`.
 The reader normalizes the xy direction and sets its z component to zero.
-Positive torsion counts in patch records are rejected. SSP rigid-body HMC
-remains unsupported.
+The planar reader rejects torsions and out-of-plane torsion reference vectors.
+
+#### Confined 3D orientations (orient_3d)
+
+Set `orient_3d=.true.` in `&Potential_Params` for LJG, SSP, or SB with
+freely rotating particles whose centers are restricted to the xy plane.
+The pair interaction uses the full 3D patch and reference vectors, with
+$R_{ij,z}=0$ for the center separation. SSP and SB site separations can have
+a nonzero z component. This models confinement of the centers, while the
+sites can extend beyond the geometric slab used for I/O. The area, the
+two-dimensional checkerboard, and disk-shaped AVBMC trial regions apply in
+both modes.
+
+Supply finite nonzero quaternions as `(w,x,y,z)`. The reader normalizes
+them. Patch vectors may point in any direction and are normalized on input.
+A rotation trial adds `omax` times an independent uniform unit quaternion to
+the current quaternion and renormalizes the result. The trial law is
+symmetric since the proposal density depends only on the dot product of
+the old and new unit quaternions. AVBMC draws a uniform SO(3) orientation.
+`input-restart.nml` records the orientation mode and torsion parameters.
+
+Enable LJG torsions with `Bool_tor=1` and a positive `sigma_tor_jon` in radians.
+Append the reference vector, the integer angle count, and the allowed angles
+in radians to the patch record. The layout is `3F12.8,3F12.8,3X,I3`,
+followed by one `F12.6` field per angle on the same line. An omitted or zero
+count gives an untwisted patch. Active records require a finite nonzero
+reference vector nonparallel to the patch axis and allow up to six angles.
+As in the 3D implementation, LJG pairs involving a species with zero or one
+patch use the isotropic LJ branch. HMC through LAMMPS remains available for
+`TABLE` only.
+
+Both modes report the area pressure $P=\rho T+W/(2A)$ with
+$W=\sum_{i<j}\mathbf R_{ij}\cdot\mathbf F_{ij}$, where $\mathbf F_{ij}$
+is the net molecular pair force using the same center-separation convention.
+An infinitesimal xy dilation scales center separations with the
+orientations and site offsets held fixed. LJG angular and torsional factors
+are invariant under this dilation. SSP and SB use the full site force
+projected against the center separation in the molecular virial.
 
 #### Mathematical Formulation of LJG
 For colloid distance $r$:
@@ -463,7 +604,9 @@ Where:
    * **Angular Alignment**:
      $$V_{\text{ang}}(\theta_1, \theta_2) = \exp\left( -\frac{\theta_1^2 + \theta_2^2}{\sigma_{ij}^{\text{ang}}} \right)$$
      Where $\theta_1$ (or $\theta_2$) is the angle between patch unit vector $\vec{p}_{i,\alpha}$ (or $\vec{p}_{j,\beta}$) and the intercolloid unit vector $\hat{r}_{ij}$ (or $-\hat{r}_{ij}$), and $\sigma_{ij}^{\text{ang}} = 2 \sigma_{\alpha}^{\text{ang}} \sigma_{\beta}^{\text{ang}}$ is the combined width.
-   * For 2D, the torsional factor $V_{\text{tor}}$ is one.
+   * **Torsional Alignment**. With two active references, rotate both into the lab frame and project each perpendicular to the unit center bond $\hat{\mathbf R}_{ij}$ pointing from $i$ to $j$. Write the projections as $\mathbf u_i,\mathbf u_j$. The signed angle is $\phi=\operatorname{atan2}(\hat{\mathbf R}_{ij}\cdot(\mathbf u_i\times\mathbf u_j),\mathbf u_i\cdot\mathbf u_j)$, so a right-hand rotation about the bond from $\mathbf u_i$ toward $\mathbf u_j$ is positive.
+     $$V_{\text{tor}}(\phi) = \max_k\exp\left[-\frac{\operatorname{wrap}(\phi-\phi_{i,\alpha,k})^2}{2\sigma_{\text{tor}}^2}\right]$$
+     The angle difference wraps at $\pm\pi$. The legacy convention uses the first patch's list, so assign matching angle lists to interacting torsional patches for an exchange-invariant energy. If either projection vanishes, that patch pair is skipped. The torsional factor is one when `Bool_tor=0` or either patch has zero angles.
 
 #### Palaia parameter mapping
 
@@ -471,8 +614,10 @@ Palaia and Šarić (2022) Eq. 2 specifies patch inner and outer radii 0.05 and
 0.15 times the WCA minimum distance; the Fig. 1 caption gives 0.10 and 0.30.
 The code defaults follow the caption for backward compatibility. Set
 `sigp_factor=0.05, Rcp_factor=0.15` explicitly to use Eq. 2.
-`epsilon_LJ` is fixed to 1 in the SSP reader, so `temp0` controls the
-WCA depth in kT (`1/temp0`), while `Vpot` controls each patch bond depth.
+The SSP WCA depth defaults to 1 and can be set per type pair with the
+optional `-- SSP EPSILON MATRIX --` section after the patch data. Supply
+one row per type with positive symmetric entries. The WCA depth in kT
+is `epsilon_LJ/temp0`, while `Vpot` controls each patch bond depth.
 The input reader checks that `rangeP` covers the two patch offsets plus
 `Rcp_factor*Rmin` for each patched type pair.
 
@@ -675,6 +820,10 @@ Computing resources provided by CSIC.
 ## Version History
 
 For a complete record see [Changelog.md](Changelog.md).
+
+- **V1.3** (November 2026) Host virtual-move Monte Carlo, with corrected reverse-balanced linking and a binary SSP coarsening example.
+
+- **V1.2** (November 2026) Confined SO(3) orientations for LJG, SSP, and SB, signed LJG torsions, and new confined patch acceptance cases.
 
 - **V1.1** (November 2026) Planar LJG, SSP, and SB patchy models: rotations about z, validation against LAMMPS 2D rigid bodies and exact two-particle quadrature. See [patchy acceptance cases](test_cases/patchy2d/README.md).
 

@@ -577,12 +577,12 @@ CONTAINS
    End Subroutine avbmc_trial_position
 
    Subroutine avbmc_random_quaternion(quat)
-      Use configuration, Only: ndim_phys
+      Use potential, Only: orient_3d
       Use rundata, Only: pot_int
       Real(wp), Intent(Out) :: quat(4)
       Real(wp) :: u(3), a, b, theta, phi
       Call Random_number(u)
-      If (ndim_phys == 2 .and. pot_int >= 1) Then
+      If (.not. orient_3d .and. pot_int >= 1) Then
          phi = Acos(-1.0_wp)*u(1)
          quat = [Cos(phi), 0.0_wp, 0.0_wp, Sin(phi)]
          Return

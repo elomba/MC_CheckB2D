@@ -22,7 +22,7 @@ def axes(count):
     return np.arange(count)*2*np.pi/count
 
 
-def random_configuration(count, density, seed):
+def random_configuration(count, density, seed, min_distance=0.91):
     rng = np.random.default_rng(seed)
     length = np.sqrt(count/density)
     xy = []
@@ -30,7 +30,7 @@ def random_configuration(count, density, seed):
         candidate = rng.uniform(-length/2, length/2, 2)
         if xy:
             delta = minimum_image(candidate - xy, length)
-            if np.any(np.sum(delta**2, axis=1) < 0.91**2):
+            if np.any(np.sum(delta**2, axis=1) < min_distance**2):
                 continue
         xy.append(candidate)
     return length, np.array(xy), rng.uniform(0, 2*np.pi, count)
@@ -42,14 +42,22 @@ def minimum_image(delta, length):
 
 def write_mc(case, model, length, xy, theta, depth, count=4, *,
              frozen=False, cpu=False, patch_z=0, torsions=0, qx=0, rotation_max=0.8,
-             adaptive=False, avbmc_interval=100, types=None, **params):
+             adaptive=False, avbmc_interval=100, types=None, orient_3d=False,
+             patch_vectors=None, ref_vectors=None, angles=(), width=WIDTH, torsion_width=0.35,
+             z_length=1.0, reference_3d=False, **params):
     text = namelist(model, length=length, **params).split("--- LJ SIGMA MATRIX ---")[0]
-    text = text.replace("rangepp=2.5,", f"rangepp={CUTOFF[model]}, sigma_jon_aux={WIDTH}, "
+    # A negative auxiliary width selects the explicit patch-width and diameter sections.
+    sigma_aux = -width if reference_3d else width
+    text = text.replace("rangepp=2.5,", f"rangepp={CUTOFF[model]}, sigma_jon_aux={sigma_aux}, "
                         "Rc_factor=1.0, epsp_factor=0.0, eps_R=1.0, eps_CSW=1.0, rc_CSW=0.30, bool_tor=0,")
     text = text.replace("Ecpu_check=.false.", f"Ecpu_check={'.true.' if cpu else '.false.'}")
     text = text.replace("omax=0.5", f"omax={0 if frozen else rotation_max}")
     if frozen:
         text = text.replace(f"hmax={0.6/length}", "hmax=0.0")
+    if orient_3d or reference_3d:
+        orientation = "orient_3d=.true., " if orient_3d else ""
+        text = text.replace("bool_tor=0,", f"{orientation}bool_tor={int(bool(angles))}, "
+                            f"sigma_tor_jon={torsion_width},")
     if adaptive:
         text = text.replace("displ_update=.false.", "displ_update=.true.")
     if params.get("avbmc"):
@@ -61,26 +69,44 @@ def write_mc(case, model, length, xy, theta, depth, count=4, *,
     text += "--- TOPOLOGY AND PATCH GEOMETRY DATA ---\n" + " ".join(map(str, counts)) + "\n"
     for patch_count in counts:
         for i, angle in enumerate(axes(patch_count)):
-            z = patch_z if i == 0 else 0.0
-            text += f"{np.cos(angle):12.8f}{np.sin(angle):12.8f}{z:12.8f}"
-            if i == 0 and torsions:
+            vector = (np.cos(angle), np.sin(angle), patch_z if i == 0 else 0.0)
+            if patch_vectors is not None:
+                vector = patch_vectors[i]
+            text += "".join(f"{value:12.8f}" for value in vector)
+            if angles or reference_3d:
+                # The 3D reader normalizes the reference vector even with zero torsion angles.
+                ref = ref_vectors[i] if angles else (0.0, 0.0, 1.0)
+                text += "".join(f"{value:12.8f}" for value in ref)
+                text += f"   {len(angles):3d}" + "".join(f"{phi:12.6f}" for phi in angles)
+            elif i == 0 and torsions:
                 text += f"{0.:12.8f}{0.:12.8f}{1.:12.8f}   {torsions:3d}"
             text += "\n"
     site_count = sum(counts)
     text += "--- VPOT MATRIX ---\n" + ((" ".join([str(depth)]*site_count) + "\n")*site_count)
+    if reference_3d:
+        text += "-- sigmas_ang --\n" + "".join(f"{width:6.3f}"*n + "\n" for n in counts)
+        text += "-- sigma_LJ --\n" + (f"{1.0:6.3f}"*species + "\n")*species
     (case / "datos.nml").write_text(text)
     data = f"Planar patch particles\n\n{len(xy)} atoms\n{len(xy)} ellipsoids\n{species} atom types\n\n"
-    data += box_header(length) + "\nAtoms # ellipsoid\n\n"
+    data += box_header(length, z_length) + "\nAtoms # ellipsoid\n\n"
     data += "".join(f"{i} {kind} 1 1.0 {x:.12f} {y:.12f} 0\n"
                     for i, (kind, (x, y)) in enumerate(zip(types, xy), 1))
-    data += "\nEllipsoids # planar quaternions\n\n"
-    for i, angle in enumerate(theta/2, 1):
-        data += f"{i} 1 1 1 {np.cos(angle):.12f} {qx if i == 1 else 0} 0 {np.sin(angle):.12f}\n"
+    # The original 3D reader only recognises the exact line "Ellipsoids" (otherwise it silently keeps identity quaternions).
+    data += ("\nEllipsoids\n\n" if reference_3d else "\nEllipsoids # quaternions\n\n")
+    if np.ndim(theta) == 1:
+        half_angle = theta/2
+        quat = np.stack((np.cos(half_angle), np.zeros(len(xy)), np.zeros(len(xy)), np.sin(half_angle)), axis=1)
+        quat[0, 1] = qx
+    else:
+        quat = theta
+    for i, q in enumerate(quat, 1):
+        data += f"{i} 1 1 1 " + " ".join(f"{value:.12f}" for value in q) + "\n"
     (case / "data.atoms").write_text(data)
 
 
-def box_header(length):
-    return "".join(f"{-length/2:.12f} {length/2:.12f} {dim}lo {dim}hi\n" for dim in "xy") + "-0.5 0.5 zlo zhi\n"
+def box_header(length, z_length=1.0):
+    return ("".join(f"{-length/2:.12f} {length/2:.12f} {dim}lo {dim}hi\n" for dim in "xy") +
+            f"{-z_length/2:.12f} {z_length/2:.12f} zlo zhi\n")
 
 
 def write_rigid(case, length, xy, theta, count):
@@ -276,7 +302,7 @@ def npt_swap_check(runner):
             "passed": bool(frames == 10 and np.all(np.isfinite(areas)) and np.ptp(areas) > 0 and int(counts[2]) > 0)}
 
 
-def patch_frames(path):
+def patch_frames(path, *, full_rotation=False, confined=True):
     # The code appends a duplicate final frame labelled istep_ini+istep_fin (inherited from the 3D code):
     # only frames with strictly increasing step numbers are kept.
     last = -1
@@ -288,17 +314,28 @@ def patch_frames(path):
             count = int(next(f))
             assert next(f).startswith("ITEM: BOX BOUNDS"), path
             bounds = np.array([next(f).split() for _ in range(3)], dtype=float)
-            assert np.array_equal(bounds[2], [-0.5, 0.5])
+            if confined:
+                assert np.array_equal(bounds[2], [-0.5, 0.5])
             columns = next(f).split()[2:]
             rows = np.array([next(f).split() for _ in range(count)], dtype=float)
             rows = rows[np.argsort(rows[:, columns.index("id")])]
-            q = rows[:, [columns.index(k) for k in ("quatw", "quati", "quatj", "quatk")]]
-            assert np.all(q[:, 1:3] == 0) and np.all(abs(np.linalg.norm(q, axis=1)-1) < 2e-6), path
-            assert np.all(rows[:, columns.index("z")] == 0), path
+            if "quatw" in columns:
+                q = rows[:, [columns.index(k) for k in ("quatw", "quati", "quatj", "quatk")]]
+            else:  # isotropic models (LJ, TABLE) write no quaternions: identity orientation
+                q = np.tile([1.0, 0.0, 0.0, 0.0], (count, 1))
+            assert np.all(abs(np.linalg.norm(q, axis=1)-1) < 2e-6), path
+            if not full_rotation:
+                assert np.all(q[:, 1:3] == 0), path
+            z = rows[:, columns.index("z")]
+            if confined:
+                assert np.all(z == 0), path
+            else:
+                assert np.max(abs(minimum_image(z-z[0], np.ptp(bounds[2])))) < 1e-5, path
             if step <= last:
                 continue
             last = step
-            yield step, rows[:, [columns.index(k) for k in ("x", "y")]], 2*np.arctan2(q[:, 3], q[:, 0])
+            orientation = q if full_rotation else 2*np.arctan2(q[:, 3], q[:, 0])
+            yield step, rows[:, [columns.index(k) for k in ("x", "y")]], orientation
 
 
 def replicated_stats(replicates):

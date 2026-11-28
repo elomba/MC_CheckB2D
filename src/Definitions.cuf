@@ -124,6 +124,9 @@ MODULE rundata
    Real(wp) :: asym_threshold = 0.5_wp                 ! Geometric asymmetry threshold for border points
    Integer :: ncluster = 0                             ! Cluster analysis periodicity (0 = disabled)
    Integer :: cluster_types(10) = -1                   ! Site types to include in cluster search
+   Logical :: vmmc = .false.
+   Integer :: n_vmmc = 10, vmmc_nmoves = 0
+   Real(wp) :: vmmc_dmax = 0.2_wp, vmmc_rotmax = 0.3_wp
    Logical :: avbmc = .false.                          ! Flag for enabling Aggregation Volume Bias Monte Carlo (AVBMC) moves
    Character(len=32) :: border_criterion = 'asymmetry' ! Border point criterion: 'asymmetry' or 'energy'
    Real(wp) :: energy_threshold = -2.0_wp              ! Energy cutoff for surface/border atoms
@@ -173,6 +176,7 @@ MODULE potential
    Integer :: Nrb_sites_max = 7, Ntor_max = 6          ! Max patches per particle and torsional angles
    Integer, Allocatable :: Nrb_sites(:)                ! Number of patches for each particle type
    Integer, Allocatable :: Ntor_angle(:)               ! Number of torsional angles per patch
+   Logical    ::   orient_3d = .false.                 ! Full rotations of patchy particles
    Integer    ::   Bool_tor                            ! Flag for including torsional potential
 
    Real(wp) :: cosmax_KF, delta_KF, ctor_max_KF        ! Kern-Frenkel model parameters

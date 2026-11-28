@@ -51,6 +51,13 @@ Subroutine Write_Input_File(istep)
          end if
       end block
    end if
+   If (vmmc) Then
+      Write(21,*) "  vmmc = ", vmmc, ","
+      Write(21,*) "  n_vmmc = ", n_vmmc, ","
+      Write(21,*) "  vmmc_nmoves = ", vmmc_nmoves, ","
+      Write(21,'(A,ES18.10,A)') "  vmmc_dmax = ", vmmc_dmax, ","
+      Write(21,'(A,ES18.10,A)') "  vmmc_rotmax = ", vmmc_rotmax, ","
+   End If
    if (avbmc) then
       Write(21,*) "  avbmc = ", avbmc, ","
       Write(21,*) "  n_avbmc = ", n_avbmc, ","
@@ -111,12 +118,17 @@ Subroutine Write_Input_File(istep)
    Write(21,*) "  sigma_jon_aux = ", sigma_jon_aux, ","
    Write(21,*) "  sigma_tor_jon = ", dsqrt(sigma_tor_jon/2.d0), ","
    Write(21,*) "  rangepp = ", rangepp, ","
+   Write(21,*) "  orient_3d = ", orient_3d, ","
    Write(21,*) "  Bool_tor = ", Bool_tor, ","
    Write(21,*) "  sigp_factor = ", sigp_factor, ","
    Write(21,*) "  Rcp_factor = ", Rcp_factor, ","
    Write(21,*) "  Rc_factor = ", Rc_factor, ","
    Write(21,*) "  epsp_factor = ", epsp_factor, ","
-   Write(21,*) "  patch_radial_factor = ", patch_radial_factor, ","
+   If (pot_int == 2 .and. Any(epsilon_LJ /= 1.0_wp)) Then
+      Write(21,'(A,ES18.10,A)') "  patch_radial_factor = ", patch_radial_factor, ","
+   Else
+      Write(21,*) "  patch_radial_factor = ", patch_radial_factor, ","
+   End If
    Write(21,*) "  table_mc = ", table_mc, ","
    if (len_trim(table_file_mc) > 0) Write(21,*) "  table_file_mc = '", trim(table_file_mc), "',"
    Write(21,*) "  eps_R = ", eps_R, ","
@@ -171,7 +183,7 @@ Subroutine Write_Input_File(istep)
          Indx = J * Nrb_sites_max*Ndim
          Indx_tor = J * Nrb_sites_max
          Indx_tor2 = J * Nrb_sites_max*Ntor_max
-         If( Nrb_sites(J) >= 2 ) Then 
+         If( Nrb_sites(J) >= 2 ) Then
             Do I = 0, Nrb_sites(J)-1
                Indx2 = Indx + I*Ndim
                Write(21,'(3F12.8)',advance='no') patch( Indx2 ),patch( Indx2+1 ),patch( Indx2+2 )
@@ -228,6 +240,12 @@ Subroutine Write_Input_File(istep)
               Write(21,*) 
          EndDo
       EndIf
+      If (pot_int == 2 .and. Any(epsilon_LJ /= 1.0_wp)) Then
+         Write(21,*) '-- SSP EPSILON MATRIX --'
+         Do I = 0, Npart_types-1
+            Write(21,'(*(1X,ES18.10))') epsilon_LJ(I*Npart_types:(I+1)*Npart_types-1)
+         End Do
+      End If
    End If
 
    Close(21)
@@ -247,9 +265,9 @@ Subroutine Read_Input_Data
    Use utils
    Implicit None
    Integer :: i, j, k, l, m, Indx, Indx1, Indx2, ios, Indx_tor, Indx_tor2
-   Integer :: i_fila, i_columna
+   Integer :: i_fila, i_columna, angle_field
    Logical :: found_mat
-   Real(wp) :: norm, px, py, pz, sigma_jon_ij, xopp, Rmin_ij, req_range
+   Real(wp) :: norm, px, py, pz, sigma_jon_ij, xopp, Rmin_ij, req_range, ref(3), patch_dir(3), cross_ref(3), pi
    real(wp), Allocatable :: Matrix(:,:)
    Character(len=256) :: line, uline
 
@@ -270,15 +288,16 @@ Subroutine Read_Input_Data
                               rcl, minPts, asym_threshold, ncluster, cluster_types, lammps, Nmc_hmc, Nmd_hmc, tstep_hmc, avbmc, &
                               border_criterion, energy_threshold, energy_border_ratio, use_energy_ratio, avbmc_k_trials, avbmc_max_trials, &
                               n_avbmc, ncluster_init, cluster_threshold, bound_min_neighbors, &
-                              avbmc_target_types, avbmc_move_types, avbmc_p_in, avbmc_rbind
+                              avbmc_target_types, avbmc_move_types, avbmc_p_in, avbmc_rbind, &
+                              vmmc, n_vmmc, vmmc_nmoves, vmmc_dmax, vmmc_rotmax
     ! MC_Params include:
     !   Nvolf: Frequency (in MC sweeps) of NpT volume moves (default 1)
     !   swap_moves: .true. / .false. (Enable GPU checkerboard identity swaps, binary mixtures)
     !   Nswap: Number of swap sub-passes per MC cycle (default 1)
     !   Nswapf: Frequency (in MC sweeps) of identity swap moves (default 1)
     Namelist /MC_Params/ hmax, omax, vmax, displ_update, temp0, temp1, npt, Nvolf, iscale, pres, seed, swap_moves, Nswap, Nswapf
-    Namelist /Potential_Params/ model, cosmax_KF, ctor_max_KF, delta_KF, Bool_tor, sigma_jon_aux, sigma_tor_jon, rangepp, &
-                                sigp_factor, Rcp_factor, Rc_factor, epsp_factor, patch_radial_factor, &
+    Namelist /Potential_Params/ model, cosmax_KF, ctor_max_KF, delta_KF, orient_3d, Bool_tor, sigma_jon_aux, &
+                                sigma_tor_jon, rangepp, sigp_factor, Rcp_factor, Rc_factor, epsp_factor, patch_radial_factor, &
                                 table_mc, table_lammps, table_file_mc, table_file_lammps, &
                                 eps_R, eps_CSW, rw_CSW, alpha_CSW, rc_CSW
 
@@ -296,6 +315,8 @@ Subroutine Read_Input_Data
    traj_format = 'netcdf'; data_file = 'data.atoms'
    imovie = .false.; displ_update = .false.; npt = .false.; Nvolf = 1; swap_moves = .false.; Nswap = 1; Nswapf = 1
    omax = 0.5_wp
+   orient_3d = .false.
+   Bool_tor = 0; sigma_tor_jon = 0.0_wp
    sigp_factor = 0.1_wp; Rcp_factor = 0.3_wp; Rc_factor = 2.0_wp; epsp_factor = -1.0_wp; patch_radial_factor = 0.5_wp
    rcl = 1.8_wp; minPts = 2*ndim_phys+1; asym_threshold = 0.5_wp; ncluster = 0; cluster_types(:) = -1; avbmc = .false.
    avbmc_target_types = -1; avbmc_move_types = -1; avbmc_p_in = 0.5_wp; avbmc_rbind = -1.0_wp
@@ -384,9 +405,30 @@ Subroutine Read_Input_Data
       pot_int = 0
    end if
 
+   If (vmmc) Then
+      If (pot_int == -1 .Or. pot_int == 3) Error Stop 'VMMC requires LJ, TABLE, LJG or SSP'
+      If (Nmove < 0) Error Stop 'VMMC: Nmove must be nonnegative'
+      If (n_vmmc < 1 .Or. vmmc_nmoves < 0) Error Stop 'VMMC: n_vmmc must be positive and vmmc_nmoves nonnegative'
+      If (.Not. ieee_is_finite(vmmc_dmax) .Or. vmmc_dmax <= 0.0_wp) &
+         Error Stop 'VMMC: vmmc_dmax must be finite and positive'
+      If (.Not. ieee_is_finite(vmmc_rotmax) .Or. vmmc_rotmax <= 0.0_wp .Or. vmmc_rotmax > Acos(-1.0_wp)) &
+         Error Stop 'VMMC: vmmc_rotmax must be in (0,pi]'
+   End If
+
    If (ndim_phys == 2 .and. pot_int >= 1 .and. pot_int <= 3) Then
-      If (.not. ieee_is_finite(omax)) Error Stop '2D omax must be finite'
-      If (omax < 0.0_wp .or. omax > Acos(-1.0_wp)) Error Stop '2D omax must be between 0 and pi radians'
+      If (Bool_tor < 0 .or. Bool_tor > 1) Error Stop 'Bool_tor must be 0 or 1'
+      If (.not. ieee_is_finite(omax)) Error Stop 'omax must be finite'
+      If (orient_3d) Then
+         If (pot_int /= 1 .and. Bool_tor == 1) Error Stop 'torsions require the LJG model'
+         If (omax < 0.0_wp .or. omax > 0.5_wp) Error Stop 'orient_3d omax must be between 0 and 0.5'
+         If (Bool_tor == 1) Then
+            If (.not. ieee_is_finite(sigma_tor_jon) .or. sigma_tor_jon <= 0.0_wp) &
+                 Error Stop 'Active LJG torsions require a finite positive sigma_tor_jon'
+         End If
+      Else
+         If (Bool_tor == 1) Error Stop 'torsions unsupported in 2D planar mode; set orient_3d=.true. for LJG'
+         If (omax < 0.0_wp .or. omax > Acos(-1.0_wp)) Error Stop '2D omax must be between 0 and pi radians'
+      End If
    Else If (ndim_phys == 2 .and. pot_int > 3) Then
       Write(*,'(A)') 'WARNING: this 2D interaction model has not been validated.'
    End If
@@ -680,80 +722,73 @@ Subroutine Read_Input_Data
 
       Allocate ( patch(0:Nrb_sites_max*Npart_types*ndim-1) ); Allocate ( ref_tor_vec(0:Nrb_sites_max*Npart_types*ndim-1) )
       Allocate( Ntor_angle(0:Npart_types*Nrb_sites_max-1)); Allocate( tor_angle(0:Npart_types*Nrb_sites_max*Ntor_max-1)) 
-      Ntor_angle = 0; tor_angle = 0.d0; patch=0.d0
+      Ntor_angle = 0; tor_angle = 0.d0; patch=0.d0; ref_tor_vec=0.d0
 
+      pi = Acos(-1.0_wp)
       Do J = 0, Npart_types-1
-         Indx = J * Nrb_sites_max*Ndim; Indx_tor = J * Nrb_sites_max; Indx_tor2 = J * Nrb_sites_max*Ntor_max
-         If (ndim_phys == 2) Then
-            Do I = 0, Nrb_sites(J)-1
-               Do
-                  Read(20, '(A)', IOSTAT=ios) line
-                  If (ios /= 0) Error Stop 'Missing patch geometry'
-                  uline = Adjustl(line)
-                  If (Len_trim(uline) == 0 .or. uline(1:1) == '!' .or. uline(1:1) == '#') Cycle
-                  Exit
-               End Do
-               K = Scan(line, '!#')
-               If (K > 0) line(K:) = ''
-               Read(line,'(3F12.8)') px, py, pz
-               norm = Norm2([px, py])
-               If (.not. ieee_is_finite(norm) .or. norm <= 0.0_wp .or. .not. (Abs(pz) < 1.0e-6_wp)) Then
-                  Write(*,'(A,I0,A,I0,A)') 'Type ', J+1, ', patch ', I+1, &
-                       ': expected a nonzero planar patch vector with |z| < 1e-6'
-                  Error Stop 'Invalid planar patch geometry'
+         Indx = J*Nrb_sites_max*Ndim
+         Indx_tor = J*Nrb_sites_max
+         Do I = 0, Nrb_sites(J)-1
+            Do
+               Read(20, '(A)', IOSTAT=ios) line
+               If (ios /= 0) Error Stop 'Missing patch geometry'
+               uline = Adjustl(line)
+               If (Len_trim(uline) == 0 .or. uline(1:1) == '!' .or. uline(1:1) == '#') Cycle
+               Exit
+            End Do
+            K = Scan(line, '!#')
+            If (K > 0) line(K:) = ''
+            Read(line,'(3F12.8)',IOSTAT=ios) patch_dir
+            If (ios /= 0) Error Stop 'Invalid patch geometry fields'
+            If (.not. orient_3d) Then
+               If (.not. (Abs(patch_dir(3)) < 1.0e-6_wp)) Then
+                  Write(*,'(A,I0,A,I0,A)') 'Type ', J+1, ', patch ', I+1, ': expected |z| < 1e-6'
+                  Error Stop 'Invalid planar patch geometry; set orient_3d=.true. for out-of-plane patches'
                End If
-               Indx2 = Indx + I*Ndim
-               patch(Indx2:Indx2+2) = [px/norm, py/norm, 0.0_wp]
-               ref_tor_vec(Indx2:Indx2+2) = 0.0_wp
-               ! Legacy patch records can include a reference vector and a torsion count.
-               Read(line(37:),'(3F12.8,3x,I3)',IOSTAT=ios) px, py, pz, Ntor_angle(Indx_tor+I)
-               If (ios /= 0) Error Stop 'Invalid patch torsion fields'
-               If (Ntor_angle(Indx_tor+I) > 0) Error Stop 'torsions unsupported in 2D'
-            End Do
-         ElseIf( Nrb_sites(J) >= 2 ) Then
-            Do I = 0, Nrb_sites(J)-1
-               Indx2 = Indx + I*Ndim
-               Do
-                  Read(20, '(A)', IOSTAT=ios) line
-                  If (ios /= 0) Exit
-                  line = adjustl(line)
-                  If (len_trim(line) == 0 .or. line(1:1) == '!' .or. line(1:1) == '#') Cycle
-                  Backspace(20)
-                  Exit
-               End Do
-               Read(20,'(3F12.8)',advance='no')  px,py,pz
-               norm= sqrt(px*px+py*py+pz*pz)
-               patch( Indx2 ) =Px/norm; patch( Indx2+1 ) =Py/norm; patch( Indx2+2 ) =Pz/norm
-               Read(20,'(3F12.8,3x,I3)',advance='no',IOSTAT=ios) px, py, pz, Ntor_angle( Indx_tor + I )
-               norm= sqrt(px*px+py*py+pz*pz)
-               ref_tor_vec( Indx2 ) =Px/norm; ref_tor_vec( Indx2+1 ) =Py/norm; ref_tor_vec( Indx2+2 ) =Pz/norm
-               If(ios.ge.1) Then
-                   Ntor_angle(Indx_tor+i) = 0
-                   Read(20,*)
-               Else
-                   Do K = 0, Ntor_angle( Indx_tor+I )-1; Read(20,'(F12.6)',advance='no') tor_angle( Indx_tor2 +I*Ntor_max + K ); EndDo
-                   Read(20,*) 
-               EndIf
-            End Do
-          ElseIf( Nrb_sites(J) == 1) Then
-                Indx2 = Indx
-                Do
-                   Read(20, '(A)', IOSTAT=ios) line
-                   If (ios /= 0) Exit
-                   line = adjustl(line)
-                   If (len_trim(line) == 0 .or. line(1:1) == '!' .or. line(1:1) == '#') Cycle
-                   Backspace(20)
-                   Exit
-                End Do
-                Read(20,'(3F12.8)') px, py, pz
-                norm = sqrt(px*px+py*py+pz*pz)
-                patch( Indx2 ) = px/norm
-                patch( Indx2+1 ) = py/norm
-                patch( Indx2+2 ) = pz/norm
-          Endif
-      EndDo
+               patch_dir(3) = 0.0_wp
+            End If
+            norm = Norm2(patch_dir)
+            If (.not. All(ieee_is_finite(patch_dir)) .or. norm <= 0.0_wp) &
+                 Error Stop 'Patch vector must be finite and nonzero'
+            patch_dir = patch_dir/norm
+            Indx2 = Indx + I*Ndim
+            patch(Indx2:Indx2+2) = patch_dir
 
-      If ( Maxval(Ntor_angle) > Ntor_max) stop 'Error: max torsional angles exceeded'
+            ! Optional reference vector and torsion count, followed by angles on the same line.
+            Read(line(37:78),'(3F12.8,3x,I3)',IOSTAT=ios) ref, Ntor_angle(Indx_tor+I)
+            If (ios /= 0 .or. .not. All(ieee_is_finite(ref))) Error Stop 'Invalid patch torsion fields'
+            If (.not. orient_3d) Then
+               If (Ntor_angle(Indx_tor+I) > 0 .or. Abs(ref(3)) > 1.0e-6_wp) &
+                    Error Stop 'torsions unsupported in 2D planar mode; set orient_3d=.true. for LJG'
+            End If
+            If (Ntor_angle(Indx_tor+I) < 0 .or. Ntor_angle(Indx_tor+I) > Ntor_max) &
+                 Error Stop 'Invalid patch torsion count'
+            If (Ntor_angle(Indx_tor+I) == 0) Cycle
+            If (pot_int /= 1) Error Stop 'torsions require the LJG model'
+            If (Nrb_sites(J) < 2) Error Stop 'LJG torsion records require at least two patches per species'
+            norm = Norm2(ref)
+            If (norm <= 0.0_wp) Error Stop 'Torsion reference vector must be finite and nonzero'
+            ref = ref/norm
+            cross_ref = [patch_dir(2)*ref(3)-patch_dir(3)*ref(2), &
+                         patch_dir(3)*ref(1)-patch_dir(1)*ref(3), &
+                         patch_dir(1)*ref(2)-patch_dir(2)*ref(1)]
+            If (Norm2(cross_ref) <= epsilon(norm)) Error Stop 'Torsion reference vector must not be parallel to its patch'
+            ref_tor_vec(Indx2:Indx2+2) = ref
+            Indx_tor2 = (Indx_tor+I)*Ntor_max
+            Do K = 0, Ntor_angle(Indx_tor+I)-1
+               angle_field = 79 + 12*K
+               If (Len_trim(line(angle_field:angle_field+11)) == 0) Error Stop 'Missing patch torsion angle'
+               Read(line(angle_field:angle_field+11),'(F12.6)',IOSTAT=ios) tor_angle(Indx_tor2+K)
+               If (ios /= 0) Error Stop 'Invalid patch torsion angle'
+               If (.not. ieee_is_finite(tor_angle(Indx_tor2+K))) Error Stop 'Invalid patch torsion angle'
+               tor_angle(Indx_tor2+K) = Modulo(tor_angle(Indx_tor2+K)+pi, 2.0_wp*pi)-pi
+            End Do
+         End Do
+      End Do
+      If (orient_3d .and. Bool_tor == 1) Then
+         If (.not. ieee_is_finite(sigma_tor_jon) .or. sigma_tor_jon <= 0.0_wp) &
+              Error Stop 'Invalid squared LJG torsion width'
+      End If
 
       Allocate ( Vpot_Matrix( 0 : Npart_types*Npart_types*Nrb_sites_max*Nrb_sites_max -1 ) ); Vpot_Matrix = 0.
       Do 
@@ -846,6 +881,33 @@ Subroutine Read_Input_Data
       EndIf
    End If
 
+   ! SSP previously fixed the WCA epsilon to one. An optional matrix sets
+   ! the WCA energy scale independently of temperature and the patch depths.
+   If (pot_int == 2) Then
+      Rewind(20)
+      Do
+         Read(20,'(A)',IOSTAT=ios) line
+         If (ios /= 0) Exit
+         uline = Adjustl(line)
+         If (uline(1:1) == '!' .Or. uline(1:1) == '#') Cycle
+         Call uppercase(uline)
+         If (Index(uline,'SSP EPSILON MATRIX') == 0) Cycle
+         Do I = 0, Npart_types-1
+            Read(20,*,IOSTAT=ios) epsilon_LJ(I*Npart_types:(I+1)*Npart_types-1)
+            If (ios /= 0) Error Stop 'Malformed SSP EPSILON MATRIX'
+         End Do
+         If (Any(.Not. ieee_is_finite(epsilon_LJ)) .Or. Any(epsilon_LJ <= 0.0_wp)) &
+            Error Stop 'SSP epsilon values must be finite and positive'
+         Do I = 0, Npart_types-1
+            Do J = I+1, Npart_types-1
+               If (epsilon_LJ(I*Npart_types+J) /= epsilon_LJ(J*Npart_types+I)) &
+                  Error Stop 'SSP EPSILON MATRIX must be symmetric'
+            End Do
+         End Do
+         Exit
+      End Do
+   End If
+
     ! ==============================================================================
     ! SANITY CHECK: Palaia 2022 Patchy Potential Cutoff
     ! Ensure rangeP is large enough to capture the full cosine-squared tail (Rc_factor * Rc)
@@ -920,7 +982,7 @@ Subroutine Read_Input_Data
     ! in the namelist Potential_Params, override VL0 to be -epsp_factor.
     ! ==============================================================================
     If (pot_int == 2) Then
-       Write(*,'(A,F12.8)') '  -> SSP WCA eps/kT:         ', 1.0_wp/temp0
+       If (All(epsilon_LJ == 1.0_wp)) Write(*,'(A,F12.8)') '  -> SSP WCA eps/kT:         ', 1.0_wp/temp0
        Do i=0,Npart_types-1
            Write(*,'(A,I0,A,F12.8)') '  -> SSP patch offset type ',i+1,': ', &
                patch_radial_factor*sigma_LJ(i*Npart_types+i)
@@ -929,6 +991,7 @@ Subroutine Read_Input_Data
                Rmin_ij=sigma_LJ(Indx)*1.122462048309373_wp
                Write(*,'(A,I0,A,I0,A,3F12.8)') '  -> SSP pair ',i+1,',',j+1, &
                    ' Rmin/sigp/Rcp: ',Rmin_ij,sigp_factor*Rmin_ij,Rcp_factor*Rmin_ij
+               If (Any(epsilon_LJ /= 1.0_wp)) Write(*,'(A,F12.8)') '      WCA eps/kT: ', epsilon_LJ(Indx)/temp0
            End Do
        End Do
    End If
@@ -977,7 +1040,7 @@ Subroutine Read_init_conf
    Use configuration
    Use rundata
    Use utils
-   Use potential, only: Npart_types
+   Use potential, only: Npart_types, orient_3d
    Use, Intrinsic :: ieee_arithmetic, Only: ieee_is_finite
    Implicit None
    Integer :: i, Indx, id, ityp, eflag
@@ -1072,12 +1135,14 @@ Subroutine Read_init_conf
                If (.not. ieee_is_finite(qnorm) .or. qnorm <= 0.0_dkind) &
                   Error Stop 'Invalid input quaternion: expected finite nonzero norm'
                quat = quat/qnorm
-               If (Any(Abs(quat(2:3)) >= 1.0e-4_dkind)) Then
-                  Write(*,'(A,I0)') 'Invalid planar quaternion for atom ', id
-                  Error Stop 'Input quaternions must be z-rotations with normalized |q1|, |q2| < 1e-4'
+               If (.not. orient_3d) Then
+                  If (Any(Abs(quat(2:3)) >= 1.0e-4_dkind)) Then
+                     Write(*,'(A,I0)') 'Invalid planar quaternion for atom ', id
+                     Error Stop 'Input quaternions must be z-rotations with normalized |q1|, |q2| < 1e-4'
+                  End If
+                  quat(2:3) = 0.0_dkind
+                  quat = quat/Norm2(quat)
                End If
-               quat(2:3) = 0.0_dkind
-               quat = quat/Norm2(quat)
             End If
             q(Indx:Indx+3) = Real(quat, wp)
          End Do

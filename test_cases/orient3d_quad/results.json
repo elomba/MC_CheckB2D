@@ -1,0 +1,85 @@
+{
+  "status": "passed",
+  "confined SSP U": {
+    "measured": [
+      -0.09726399800000003,
+      0.0065412682079254705
+    ],
+    "reference": [
+      -0.09624821683987078,
+      0.000799056800813009
+    ],
+    "difference": -0.0010157811601292505,
+    "combined SE": 0.006589892376886137,
+    "relative error": 0.010553766017496373,
+    "passed": true
+  },
+  "confined SSP bond alignment": {
+    "measured": [
+      0.04747323380877973,
+      0.0013624204601073427
+    ],
+    "reference": [
+      0.04675406822843396,
+      0.0001496446885802896
+    ],
+    "difference": 0.0007191655803457653,
+    "combined SE": 0.001370614111608149,
+    "relative error": 0.01538188242426351,
+    "passed": true
+  },
+  "confined SSP model contrast in U": {
+    "full SO(3)": [
+      -0.09726399800000003,
+      0.0065412682079254705
+    ],
+    "control": [
+      -0.004540831401375862,
+      1.2935245553226382e-06
+    ],
+    "control model": "z rotation only",
+    "sigma": 14.175105168954657,
+    "passed": true
+  },
+  "confined LJG U": {
+    "measured": [
+      -0.0076305735000000065,
+      0.000569324783781665
+    ],
+    "reference": [
+      -0.007757582949227613,
+      6.0940610178877175e-05
+    ],
+    "difference": 0.00012700944922760648,
+    "combined SE": 0.0005725770405779587,
+    "relative error": 0.016372296636577018,
+    "passed": true
+  },
+  "confined LJG bond alignment": {
+    "measured": [
+      0.05106070566573188,
+      0.0008308581931533748
+    ],
+    "reference": [
+      0.04985510468591064,
+      2.1788930189251815e-05
+    ],
+    "difference": 0.0012056009798212391,
+    "combined SE": 0.0008311438471220748,
+    "relative error": 0.024182097047365132,
+    "passed": true
+  },
+  "confined LJG model contrast in U": {
+    "full SO(3)": [
+      -0.0076305735000000065,
+      0.000569324783781665
+    ],
+    "control": [
+      -0.03251927504343299,
+      8.161774236649268e-05
+    ],
+    "control model": "no torsion",
+    "sigma": 43.273760027426974,
+    "passed": true
+  }
+}

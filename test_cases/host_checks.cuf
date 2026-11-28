@@ -4,7 +4,9 @@ Program host_checks
    Use configuration
    Use rundata
    Use properties, Only: en_tot
+   Use potential, Only: orient_3d
    Use Cell
+   Use mod_vmmc, Only: vmmc_batch, vmmc_report
    Use mod_clusters, Only: cluster_cell_row
    Use mod_avbmc, Only: avbmc_trial_position, avbmc_random_quaternion, avbmc_graph, avbmc_relocate_graph
    Use tools, Only: Get_Inverse_matrix, Convert_Box_Units, Get_edges_angles, System_energy, Write_movie
@@ -54,6 +56,7 @@ Program host_checks
       Write(*,'(A,3(1X,I0))') 'PLANAR_CELL_GRID', Nl_Cell
       If (mode == 'geometry') Stop
       Call Write_final_conf
+      If (orient_3d) Call Write_Input_File(0)
       Open(674, file='trajectory.lammpstrj', status='replace')
       Open(133, file='movie.xyz', status='replace')
       Call netcdf_init_trajectory('trajectory.nc', natoms)
@@ -65,6 +68,8 @@ Program host_checks
       Close(133)
       Close(674)
       Call netcdf_close_trajectory
+   Case ('vmmc', 'vmmc_reference')
+      Call check_vmmc(mode == 'vmmc_reference')
    Case ('hs_hist')
       Write(*,'(A,2ES24.15)') 'HS_BOX_LENGTHS ', h(0), h(4)
       Open(Newunit=unit, file='hs_frames.bin', access='stream', form='unformatted', status='old')
@@ -100,6 +105,14 @@ Program host_checks
       End Do
       Write(*,'(A,2ES24.15)') 'AVBMC_R2 ', r2_sum/n_trials, &
                              Sqrt((r2_sq_sum-r2_sum**2/n_trials)/(dble(n_trials)*(n_trials-1)))
+   Case ('quat_avbmc')
+      orient_sum = 0.0_dkind
+      Do i = 1, n_trials
+         Call avbmc_random_quaternion(trial_q)
+         If (Abs(Norm2(trial_q)-1.0_wp) > 2e-6_wp) Error Stop 'AVBMC quaternion is not normalized'
+         orient_sum = orient_sum + trial_q**2
+      End Do
+      Write(*,'(A,4(1X,ES16.8))') 'AVBMC_QUAT_MOMENTS', orient_sum/n_trials
    Case ('patch_avbmc')
       orient_sum = 0.0_dkind
       Do i = 1, n_trials
@@ -141,6 +154,110 @@ Program host_checks
       Call close_hmc_lammps()
    End Select
 Contains
+
+   Subroutine check_vmmc(reference)
+      Logical, Intent(In) :: reference
+      Integer :: step, i, unit, members
+      Real(wp) :: v, p
+      Real(dkind) :: drift, allowed, full, accumulated, max_drift
+      Logical :: changed, ov
+
+      members = Merge(vmmc_nmoves,natoms,vmmc_nmoves > 0)
+      max_drift = 0.0_dkind
+      Open(Newunit=unit,file='vmmc_host.dat',status='replace')
+      Do step = 1, Neq+istep_fin
+         If (reference) Then
+            Do i = 1, members
+               Call reference_single_move()
+            End Do
+         Else If (Mod(step,n_vmmc) == 0) Then
+            Call vmmc_batch(changed)
+         End If
+         If (Mod(step,Nsave) /= 0) Cycle
+         accumulated = En_tot
+         Call full_energy(full, ov)
+         If (ov) Error Stop 'VMMC check produced overlap'
+         drift = Abs(full-accumulated)
+         max_drift = Max(max_drift,drift)
+         allowed = 8.0e-5_dkind*Max(1.0_dkind,Abs(full))
+         If (drift > allowed) Then
+            Write(*,*) 'Host VMMC energy mismatch at step ', step, full, accumulated
+            Error Stop 'VMMC incremental energy drift'
+         End If
+         En_tot = full
+         If (Any(r(2::ndim) /= z_scaled_2d)) Error Stop 'VMMC particle left the plane'
+         If (pot_int >= 1) Then
+            Do i = 0, natoms-1
+               If (Abs(Norm2(q(4*i:4*i+3))-1.0_wp) > 2.0e-6_wp) Error Stop 'VMMC quaternion norm'
+            End Do
+            If (.Not. orient_3d) Then
+               If (Any(q(1::4) /= 0.0_wp) .Or. Any(q(2::4) /= 0.0_wp)) Error Stop 'VMMC planar quaternion'
+            End If
+         End If
+         If (step <= Neq) Cycle
+         Call compute_virial_cpu(v,p)
+         Write(unit,'(I9,*(1X,ES16.8))') step, En_tot/natoms, p, r, q
+      End Do
+      Close(unit)
+      Call Write_final_conf
+      Call Write_Input_File(Neq+istep_fin)
+      Write(*,'(A,ES16.8)') 'VMMC_HOST_MAX_DRIFT ', max_drift
+      If (.Not. reference) Call vmmc_report(Neq+istep_fin,histogram=.True.)
+   End Subroutine check_vmmc
+
+   ! Independent plain Metropolis reference for tiny systems.
+   Subroutine reference_single_move()
+      Integer :: atom, ir, iq
+      Real(wp) :: old_r(3), old_q(4), new_q(4)
+      Real(dkind) :: draws(5), phi, c, s, new_energy
+      Logical :: ov
+
+      Call Random_number(draws)
+      atom = Int(draws(1)*natoms)
+      ir = ndim*atom
+      iq = 4*atom
+      old_r = r(ir:ir+2)
+      old_q = q(iq:iq+3)
+      If (draws(2) < 0.5_dkind) Then
+         phi = 2.0_dkind*Acos(-1.0_dkind)*draws(3)
+         r(ir:ir+1) = Modulo(Real(old_r(1:2)+vmmc_dmax*Sqrt(draws(4))*[Cos(phi),Sin(phi)]/Box(0:1),wp),1.0_wp)
+      Else If (pot_int >= 1) Then
+         phi = 0.5_dkind*vmmc_rotmax*(2.0_dkind*draws(3)-1.0_dkind)
+         c = Cos(phi)
+         s = Sin(phi)
+         new_q = [c*old_q(1)-s*old_q(4), c*old_q(2)-s*old_q(3), &
+                  c*old_q(3)+s*old_q(2), c*old_q(4)+s*old_q(1)]
+         q(iq:iq+3) = new_q/Norm2(new_q)
+      End If
+      Call full_energy(new_energy,ov)
+      If (.Not. ov .And. Log(Max(Tiny(1.0_dkind),draws(5))) < -beta*(new_energy-En_tot)) Then
+         En_tot = new_energy
+      Else
+         r(ir:ir+2) = old_r
+         q(iq:iq+3) = old_q
+      End If
+   End Subroutine reference_single_move
+
+   Subroutine full_energy(energy, ov)
+      Real(dkind), Intent(Out) :: energy
+      Logical, Intent(Out) :: ov
+      Real(wp) :: pair_energy
+      Integer :: i, j
+      energy = 0.0_dkind
+      ov = .False.
+      Do i = 0, natoms-2
+         Do j = i+1, natoms-1
+            If (pot_int < 1) Then
+               Call ener_LJ(i,j,pair_energy,ov)
+            Else
+               Call ener(i,j,pair_energy,ov)
+            End If
+            If (ov) Return
+            energy = energy+pair_energy
+         End Do
+      End Do
+   End Subroutine full_energy
+
 
    Subroutine check_trial_energy()
       Interface

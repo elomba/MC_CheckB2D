@@ -1,0 +1,4 @@
+{
+  "status": "failed",
+  "detail": "AssertionError(\"3D reference failed in /home/elomba/MC_CheckB2D/test_cases/patchy2d/work/cross_3d_SSP (exit 127)\\nFIO-F-217/list-directed read/unit=20/attempt to read past end of file.\\n File name = 'datos.nml',    formatted, sequential access   record = 31\\n In source file Read_input_data_nml.cuf, at line number 660\")"
+}

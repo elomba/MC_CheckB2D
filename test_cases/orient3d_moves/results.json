@@ -1,0 +1,26 @@
+{
+  "status": "passed",
+  "confined SSP AVBMC on/off U/N": {
+    "measured": [
+      0.008863289999999996,
+      0.0014122422455206966
+    ],
+    "reference": [
+      0.008354239999999994,
+      0.0008059495635671225
+    ],
+    "difference": 0.0005090500000000022,
+    "combined SE": 0.0016260328591536442,
+    "relative error": 0.06093313096104524,
+    "passed": true
+  },
+  "confined LJG NpT and swaps": {
+    "accepted swaps": 17476,
+    "frames": 10,
+    "area range": [
+      162.74008,
+      192.63161
+    ],
+    "passed": true
+  }
+}

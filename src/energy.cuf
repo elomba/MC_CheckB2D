@@ -46,7 +46,7 @@ Subroutine calculate_patchy_energy_angular(itypei, itypej, r12, rsq, dxp, dyp, d
 
     call vpatch_angular(dxp, dyp, dzp, r12, &
          R1, R2, bool_tor, Npart_types, Nrb_sites_max, Ndim, Ntor_max, a, pi, dospi, sigma_tor_jon, &
-         Nrb_sites, PATCH, sigma_jon, Vpot_matrix, Ntor_angle, tor_angle, &
+         Nrb_sites, PATCH, ref_tor_vec, sigma_jon, Vpot_matrix, Ntor_angle, tor_angle, &
          itypei, itypej, Vangtor_max)
 
     If (Vangtor_max == -1.d00) then
@@ -116,39 +116,36 @@ End Subroutine calculate_patchy_energy_sitesite
 ! CPU ROUTINE: ener (Master Router)
 ! ==============================================================================
 Subroutine ener(i1, i2, en, overlap)
+   Use configuration, Only: r, q, itype, ndim
+   Use set_precision
+   Implicit None
+   Integer, Intent(In) :: i1, i2
+   Real(wp), Intent(Out) :: en
+   Logical, Intent(Out) :: overlap
+
+   Call host_patch_pair(itype(i1), itype(i2), r(i1*ndim:i1*ndim+2), r(i2*ndim:i2*ndim+2), &
+                        q(i1*4:i1*4+3), q(i2*4:i2*4+3), en, overlap)
+End Subroutine ener
+
+Subroutine host_patch_pair(itypei, itypej, r1, r2, q1, q2, en, overlap)
       Use set_precision
-      Use configuration
+      Use configuration, Only: h
       Use potential
-      Use rundata        
+      Use rundata
       Use potential_functions, only: vlj, vlj_palaia, eval_table_pot_host, vphs
       Implicit None
-      
-      Integer, Intent(In)   :: i1, i2
-      Real(wp), Intent(Out) :: en
-      Logical, Intent(Out)  :: overlap
 
-      Integer  :: Indxi, Indxj, itypei, itypej, Indx
-      Real(wp) :: X1, Y1, Z1, X2, Y2, Z2, DX, DY, DZ, DXP, DYP, DZP, RSQ, R12
-      Real(wp) :: Q10, Q11, Q12, Q13, Q20, Q21, Q22, Q23
-      Real(wp) :: sigma_LJ_aux, eps_LJ_aux, xop_aux, vl0_aux, rangep_aux
-      Real(wp) :: en_patches
+      Integer, Intent(In) :: itypei, itypej
+      Real(wp), Intent(In) :: r1(3), r2(3), q1(4), q2(4)
+      Real(wp), Intent(Out) :: en
+      Logical, Intent(Out) :: overlap
+      Integer :: Indx
+      Real(wp) :: DX, DY, DZ, DXP, DYP, DZP, RSQ, R12
+      Real(wp) :: sigma_LJ_aux, eps_LJ_aux, xop_aux, vl0_aux, rangep_aux, en_patches
 
       en = 0.0_wp
       overlap = .False.
-
-      Indxi = i1*Ndim
-      X1 = R(Indxi);   Y1 = R(Indxi+1); Z1 = R(Indxi+2)
-      Indxi = i1*4
-      Q10 = q(Indxi); Q11 = q(Indxi+1); Q12 = q(Indxi+2); Q13 = q(Indxi+3)
-      itypei = itype(i1)
-
-      Indxj = i2*Ndim
-      X2 = R(Indxj);   Y2 = R(Indxj+1); Z2 = R(Indxj+2)
-      Indxj = i2*4
-      Q20 = q(Indxj); Q21 = q(Indxj+1); Q22 = q(Indxj+2); Q23 = q(Indxj+3)
-      itypej = itype(i2)
-
-      DX = X2 - X1; DY = Y2 - Y1; DZ = Z2 - Z1
+      DX = r2(1) - r1(1); DY = r2(2) - r1(2); DZ = r2(3) - r1(3)
       DX = DX - NINT(DX); DY = DY - NINT(DY); DZ = DZ - NINT(DZ)
  
       DXP = H(0)*DX + H(1)*DY + H(2)*DZ
@@ -175,7 +172,7 @@ Subroutine ener(i1, i2, en, overlap)
               if ((pot_int == 2 .or. pot_int == 3) .and. &
                   NRB_SITES(itypei) > 0 .and. NRB_SITES(itypej) > 0) then
                   Call calculate_patchy_energy_sitesite(itypei, itypej, dxp, dyp, dzp, &
-                       Q10, Q11, Q12, Q13, Q20, Q21, Q22, Q23, &
+                       q1(1), q1(2), q1(3), q1(4), q2(1), q2(2), q2(3), q2(4), &
                        sigma_LJ_aux, en_patches)
                   en = en + en_patches
               End If
@@ -193,7 +190,7 @@ Subroutine ener(i1, i2, en, overlap)
                   Call vlj_palaia(RSQ, sigma_LJ_aux, eps_LJ_aux, vl0_aux, Rc_factor, en)
                   If (NRB_SITES(itypei) > 0 .and. NRB_SITES(itypej) > 0) then
                       Call calculate_patchy_energy_sitesite(itypei, itypej, dxp, dyp, dzp, &
-                                                   Q10, Q11, Q12, Q13, Q20, Q21, Q22, Q23, &
+                                                   q1(1), q1(2), q1(3), q1(4), q2(1), q2(2), q2(3), q2(4), &
                                                    sigma_LJ_aux, en_patches)
                       en = en + en_patches
                   End If
@@ -203,50 +200,52 @@ Subroutine ener(i1, i2, en, overlap)
                       Call vlj(RSQ, sigma_LJ_aux, eps_LJ_aux, vl0_aux, en)
                   Else
                       Call calculate_patchy_energy_angular(itypei, itypej, r12, rsq, dxp, dyp, dzp, &
-                                                   Q10, Q11, Q12, Q13, Q20, Q21, Q22, Q23, &
+                                                   q1(1), q1(2), q1(3), q1(4), q2(1), q2(2), q2(3), q2(4), &
                                                    sigma_LJ_aux, eps_LJ_aux, xop_aux, vl0_aux, en)
                   End If
               Else if (pot_int == 3) then
                   Call vphs(RSQ, sigma_LJ_aux, eps_R, en)
                   If (NRB_SITES(itypei) > 0 .and. NRB_SITES(itypej) > 0) then
                       Call calculate_patchy_energy_sitesite(itypei, itypej, dxp, dyp, dzp, &
-                                                   Q10, Q11, Q12, Q13, Q20, Q21, Q22, Q23, &
+                                                   q1(1), q1(2), q1(3), q1(4), q2(1), q2(2), q2(3), q2(4), &
                                                    sigma_LJ_aux, en_patches)
                       en = en + en_patches
                   End If
               endif
           END IF
       END IF 
-END Subroutine ener
+End Subroutine host_patch_pair
 
 ! ==============================================================================
 ! CPU ROUTINE: ener_LJ
 ! ==============================================================================
 Subroutine ener_LJ(i1, i2, en, overlap)
+   Use configuration, Only: r, itype, ndim
    Use set_precision
-   Use configuration
-   Use potential
-   Use potential_functions, only: vlj, eval_table_pot_host
    Implicit None
-   
-   Integer, Intent(in)   :: i1, i2
-   Real(wp), Intent(out) :: en
-   Logical, Intent(out)  :: overlap
-   
-   Integer  :: itypei, itypej, Indx, Indxi, Indxj
-   Real(wp) :: X1, Y1, Z1, X2, Y2, Z2, DX, DY, DZ
-   Real(wp) :: DXP, DYP, DZP, RSQ, R12
+   Integer, Intent(In) :: i1, i2
+   Real(wp), Intent(Out) :: en
+   Logical, Intent(Out) :: overlap
+
+   Call host_isotropic_pair(itype(i1), itype(i2), r(i1*ndim:i1*ndim+2), r(i2*ndim:i2*ndim+2), en, overlap)
+End Subroutine ener_LJ
+
+Subroutine host_isotropic_pair(itypei, itypej, r1, r2, en, overlap)
+   Use set_precision
+   Use configuration, Only: h
+   Use potential
+   Use potential_functions, Only: vlj, eval_table_pot_host
+   Implicit None
+
+   Integer, Intent(In) :: itypei, itypej
+   Real(wp), Intent(In) :: r1(3), r2(3)
+   Real(wp), Intent(Out) :: en
+   Logical, Intent(Out) :: overlap
+   Integer :: Indx
+   Real(wp) :: DX, DY, DZ, DXP, DYP, DZP, RSQ, R12
    Real(wp) :: sigma_LJ_aux, eps_LJ_aux, rangep_aux, vl0_aux
 
-   Indxi = I1 * Ndim
-   X1 = r(Indxi); Y1 = r(Indxi+1); Z1 = r(Indxi+2)
-   itypei = itype(I1)
-
-   Indxj = I2 * Ndim
-   X2 = r(Indxj); Y2 = r(Indxj+1); Z2 = r(Indxj+2)
-   itypej = itype(I2)
-
-   DX = X2 - X1; DY = Y2 - Y1; DZ = Z2 - Z1
+   DX = r2(1) - r1(1); DY = r2(2) - r1(2); DZ = r2(3) - r1(3)
    DX = DX - NINT(DX)  
    DY = DY - NINT(DY)
    DZ = DZ - NINT(DZ)
@@ -282,7 +281,7 @@ Subroutine ener_LJ(i1, i2, en, overlap)
              call vlj(RSQ, sigma_LJ_aux, eps_LJ_aux, vl0_aux, en)
         END IF
    END IF
-End Subroutine ener_LJ
+End Subroutine host_isotropic_pair
 
 ! ==============================================================================
 ! CPU ROUTINE: ener_HS (Hard Sphere pair, possibly non-additive mixture)
@@ -796,7 +795,7 @@ Subroutine compute_virial_cpu(W_tot, P_vir)
 
                   Call vpatch_angular(DXP, DYP, DZP, R12, &
                        R1, R2, bool_tor, Npart_types, Nrb_sites_max, Ndim, Ntor_max, a, pi, dospi, sigma_tor_jon, &
-                       Nrb_sites, PATCH, sigma_jon, Vpot_matrix, Ntor_angle, tor_angle, &
+                       Nrb_sites, PATCH, ref_tor_vec, sigma_jon, Vpot_matrix, Ntor_angle, tor_angle, &
                        ti, tj, Vangtor_max)
 
                   If (Vangtor_max /= -1.0_wp) Then

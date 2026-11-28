@@ -1,0 +1,46 @@
+&Control_Params
+  istep_ini=0, istep_fin=50000, Neq=0, Nmove=8,
+  Nsave=100, Ndump=100, Nrestart=50000,
+  Npart_types=2, imovie=.true., traj_format='plain', data_file='data.atoms',
+  Ecpu_check=.false., avbmc=.true., vmmc=.true.,
+  n_vmmc=10, vmmc_nmoves=0, vmmc_dmax=0.5, vmmc_rotmax=0.55,
+  ncluster=100, rcl=1.10, minPts=2,
+  avbmc_k_trials=10, avbmc_max_trials=50, avbmc_rbind=1.25
+/
+&MC_Params
+  hmax=0.003031088913245535, omax=0.60, vmax=1,1,1, displ_update=.false.,
+  temp0=1.0, temp1=1.0, npt=.false., seed=34091
+/
+&Potential_Params
+  model='SSP', orient_3d=.false., rangepp=1.24, sigma_jon_aux=-0.3,
+  Rc_factor=1.0, epsp_factor=0.0, patch_radial_factor=0.5331694729469522,
+  sigp_factor=0.05, Rcp_factor=0.15
+/
+--- TOPOLOGY AND PATCH GEOMETRY DATA ---
+4 4
+  1.00000000  0.00000000  0.00000000
+  0.00000000  1.00000000  0.00000000
+ -1.00000000  0.00000000  0.00000000
+ -0.00000000 -1.00000000  0.00000000
+  1.00000000  0.00000000  0.00000000
+  0.00000000  1.00000000  0.00000000
+ -1.00000000  0.00000000  0.00000000
+ -0.00000000 -1.00000000  0.00000000
+--- VPOT MATRIX ---
+0 0 0 0 8.0 8.0 8.0 8.0
+0 0 0 0 8.0 8.0 8.0 8.0
+0 0 0 0 8.0 8.0 8.0 8.0
+0 0 0 0 8.0 8.0 8.0 8.0
+8.0 8.0 8.0 8.0 0 0 0 0
+8.0 8.0 8.0 8.0 0 0 0 0
+8.0 8.0 8.0 8.0 0 0 0 0
+8.0 8.0 8.0 8.0 0 0 0 0
+-- sigmas_ang --
+ 0.300 0.300 0.300 0.300
+ 0.300 0.300 0.300 0.300
+-- sigma_LJ --
+0.890898718140339 0.890898718140339
+0.890898718140339 0.890898718140339
+-- SSP EPSILON MATRIX --
+10 10
+10 10

@@ -1,0 +1,91 @@
+{
+  "status": "passed",
+  "confined SSP LAMMPS vs NumPy": {
+    "measured": -5.64951673728678,
+    "reference": -5.649516737285382,
+    "passed": true
+  },
+  "SSP GPU energy": {
+    "measured": -5.64954036,
+    "reference": -5.64951673728678,
+    "passed": true
+  },
+  "SSP GPU pressure": {
+    "measured": 0.443156,
+    "reference": 0.4431572632132615,
+    "passed": true
+  },
+  "SSP CPU energy": {
+    "measured": -5.649539597332478,
+    "reference": -5.64951673728678,
+    "passed": true
+  },
+  "LJG GPU energy": {
+    "measured": -20.65920198,
+    "reference": -20.65920529814845,
+    "passed": true
+  },
+  "LJG GPU pressure": {
+    "measured": 0.359505,
+    "reference": 0.35950505483334744,
+    "passed": true
+  },
+  "LJG CPU energy": {
+    "measured": -20.65920251728676,
+    "reference": -20.65920529814845,
+    "passed": true
+  },
+  "LJG torsion GPU energy": {
+    "measured": -7.29082186,
+    "reference": -7.29082089105615,
+    "passed": true
+  },
+  "LJG torsion GPU pressure": {
+    "measured": 0.337769,
+    "reference": 0.3377691415342217,
+    "passed": true
+  },
+  "LJG torsion GPU restart energy": {
+    "measured": -7.29082115,
+    "reference": -7.29082089105615,
+    "passed": true
+  },
+  "LJG torsion CPU energy": {
+    "measured": -7.290821031921951,
+    "reference": -7.29082089105615,
+    "passed": true
+  },
+  "SB GPU energy": {
+    "measured": -4.15603447,
+    "reference": -4.156044774327315,
+    "passed": true
+  },
+  "SB GPU pressure": {
+    "measured": 0.043392,
+    "reference": 0.043392740295960804,
+    "passed": true
+  },
+  "SB CPU energy": {
+    "measured": -4.156036138534546,
+    "reference": -4.156044774327315,
+    "passed": true
+  },
+  "torsion preferred": {
+    "measured": -2.16352701,
+    "reference": -2.163527165423659,
+    "passed": true
+  },
+  "torsion opposite": {
+    "measured": -0.40653026,
+    "reference": -0.40653026592305547,
+    "passed": true
+  },
+  "torsion parallel to bond": {
+    "measured": 0.0,
+    "reference": 0.0,
+    "passed": true
+  },
+  "confined input validation": {
+    "passed": true
+  }
+}

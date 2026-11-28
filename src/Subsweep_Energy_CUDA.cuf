@@ -214,28 +214,29 @@ contains
       xran3 = 1.0_wp - 2.0_wp * curand_uniform(RND_state(Indx_Rnd))
       xran4 = 1.0_wp - 2.0_wp * curand_uniform(RND_state(Indx_Rnd))
       ransq34 = xran3*xran3 + xran4*xran4
-      if (.not. (ransq34 >= 1.0_wp)) exit
+      if (ransq34 > 0.0_wp .and. ransq34 < 1.0_wp) exit
     end do
     
     ranh = sqrt( (1.0_wp - ransq12)/ransq34 )
     Rnd_or(0) = xran1; Rnd_or(1) = xran2; Rnd_or(2) = xran3*ranh; Rnd_or(3) = xran4*ranh
   end subroutine genranor
 
-  attributes(device) subroutine propose_rotation(states, nstates, index, angle_max, q0, q1, q2, q3, w, x, y, z)
+  attributes(device) subroutine propose_rotation(states, nstates, index, orient_3d, omax, q0, q1, q2, q3, w, x, y, z)
     integer, value :: nstates, index
     type(curandStateXORWOW), intent(inout) :: states(0:nstates-1)
-    real(wp), intent(in) :: angle_max, q0, q1, q2, q3
+    logical, value :: orient_3d
+    real(wp), intent(in) :: omax, q0, q1, q2, q3
     real(wp), intent(out) :: w, x, y, z
     real(wp) :: half_angle, c, s, norm, random_q(0:3)
     real(dkind) :: u
 
-    if (ndim_phys == 2) then
+    if (.not. orient_3d) then
       ! cuRAND returns (0,1]. Exclude 1 so both ends of the angle interval are open.
       do
         u = curand_uniform_double(states(index))
         if (u < 1.0_dkind) exit
       end do
-      half_angle = real((u - 0.5_dkind)*angle_max, wp)
+      half_angle = real((u - 0.5_dkind)*omax, wp)
       c = cos(half_angle)
       s = sin(half_angle)
       w = c*q0 - s*q3
@@ -245,10 +246,10 @@ contains
       y = 0.0_wp
     else
       call genranor(states, nstates, index, random_q)
-      w = q0 + random_q(0)*angle_max
-      x = q1 + random_q(1)*angle_max
-      y = q2 + random_q(2)*angle_max
-      z = q3 + random_q(3)*angle_max
+      w = q0 + random_q(0)*omax
+      x = q1 + random_q(1)*omax
+      y = q2 + random_q(2)*omax
+      z = q3 + random_q(3)*omax
       norm = sqrt(w*w + x*x + y*y + z*z)
     end if
     w = w/norm
@@ -341,7 +342,7 @@ contains
                       
                       call vpatch_angular(DX, DY, DZ, dist, &
                            R1, R2, bool_tor, Ntypes, Npatches_max, Ndim, Ntor_max, a, pi, dospi, sigma_tor, &
-                           Npatches, patch, sigma_jon, Vpot_Matrix, Ntor_angle, tor_angle, &
+                           Npatches, patch, ref_tor, sigma_jon, Vpot_Matrix, Ntor_angle, tor_angle, &
                            itypei, itypej, Vangtor_max)
                       
                       if (Vangtor_max /= -1.0_wp) then
@@ -774,7 +775,8 @@ attributes(device) subroutine accumulate_cell_energy_contribution( &
                                   sigma_jon_ij = 2.0_wp*sigma_jon(IndxT1)*sigma_jon(IndxT2)
                                   Vang = exp( -(OMG1*OMG1 + OMG2*OMG2)/sigma_jon_ij )
                                   
-                                  if (bool_tor == 1 .and. Npatches(itypei) > 1 .and. Npatches(itypej) > 1 .and. Ntor_angle(IndxT1) > 0 .and. Ntor_angle(IndxT2) > 0) then
+                                  Vangtor = -1.0_wp
+                                  if (bool_tor == 1 .and. Ntor_angle(IndxT1) > 0 .and. Ntor_angle(IndxT2) > 0) then
                                       v2x = PZ2_ref(j4)*DY - PY2_ref(j4)*DZ
                                       v2y = PX2_ref(j4)*DZ - PZ2_ref(j4)*DX
                                       v2z = PY2_ref(j4)*DX - PX2_ref(j4)*DY
@@ -1213,7 +1215,7 @@ attributes(global) subroutine enerGPU(bool_tor, Ndim, Nat_Cell_Max, Ntot_Cell, N
                     
                     call vpatch_angular(DX, DY, DZ, dist, &
                          R1, R2, bool_tor, Ntypes, Npatches_max, Ndim, Ntor_max, a, pi, dospi, sigma_tor, &
-                         Npatches, patch, sigma_jon, Vpot_Matrix, Ntor_angle, tor_angle, &
+                         Npatches, patch, ref_tor, sigma_jon, Vpot_Matrix, Ntor_angle, tor_angle, &
                          itypei, itypej, Vangtor_max)
                     
                     if (Vangtor_max /= -1.0_wp) then
@@ -1274,7 +1276,7 @@ attributes(global) subroutine enerGPU(bool_tor, Ndim, Nat_Cell_Max, Ntot_Cell, N
                       
                       call vpatch_angular(DX, DY, DZ, dist, &
                            R1, R2, bool_tor, Ntypes, Npatches_max, Ndim, Ntor_max, a, pi, dospi, sigma_tor, &
-                           Npatches, patch, sigma_jon, Vpot_Matrix, Ntor_angle, tor_angle, &
+                           Npatches, patch, ref_tor, sigma_jon, Vpot_Matrix, Ntor_angle, tor_angle, &
                            itypei, itypej, Vangtor_max)
                       
                       if (Vangtor_max /= -1.0_wp) then
@@ -1615,7 +1617,7 @@ attributes(global) subroutine enerGPU(bool_tor, Ndim, Nat_Cell_Max, Ntot_Cell, N
             call vlj(RSQn, sigma_LJ_aux, eps_LJ_aux, VL0_aux, VradN); e_new_inc = e_new_inc + VradN
         else if (dist < rangeP_aux .or. distn < rangeP_aux) then
             Npatchesi = Npatches(itypei); Npatchesj = Npatches(itypej)
-            if (Npatchesi <= 1 .or. Npatchesj <= 1) then
+            if (Npatches(itypei) <= 1 .or. Npatches(itypej) <= 1) then
                 if (RSQ < rangeP_aux*rangeP_aux) then
                     call vlj(RSQ,  sigma_LJ_aux, eps_LJ_aux, VL0_aux, Vrad); e_old_inc = e_old_inc + Vrad
                 end if
@@ -1649,7 +1651,8 @@ attributes(global) subroutine enerGPU(bool_tor, Ndim, Nat_Cell_Max, Ntot_Cell, N
                             sigma_jon_ij = 2.0_wp*sigma_jon(IndxT1)*sigma_jon(IndxT2)
                             Vang  = exp( -(OMG1*OMG1  + OMG2*OMG2 )/sigma_jon_ij ); call get_cosine(COS2N(j4), OMG2N)
                             VangN = exp( -(OMG1N*OMG1N + OMG2N*OMG2N)/sigma_jon_ij )
-                            if (bool_tor == 1 .and. Npatchesi > 1 .and. Npatchesj > 1 .and. Ntor_angle(IndxT1) > 0 .and. Ntor_angle(IndxT2) > 0) then
+                            Vangtor = -1.0_wp; Vangtor_n = -1.0_wp
+                            if (bool_tor == 1 .and. Ntor_angle(IndxT1) > 0 .and. Ntor_angle(IndxT2) > 0) then
                                 call get_torsion(PX2_ref(j4), PY2_ref(j4), PZ2_ref(j4), DX, DY, DZ, v2x,v2y,v2z, mod_v2)
                                 call get_torsion(PX2_ref(j4), PY2_ref(j4), PZ2_ref(j4), DXn, DYn, DZn, v2xn,v2yn,v2zn, mod_v2n)
                                 if (mod_v1 /= 0.0_wp .and. mod_v2 /= 0.0_wp) then
@@ -1764,7 +1767,7 @@ attributes(global) subroutine enerGPU(bool_tor, Ndim, Nat_Cell_Max, Ntot_Cell, N
             call vlj(RSQn, sigma_LJ_aux, eps_LJ_aux, VL0_aux, VradN); e_new_inc = e_new_inc + VradN
         else if (dist < rangeP_aux .or. distn < rangeP_aux) then
             Npatchesi = Npatches(itypei); Npatchesj = Npatches(itypej)
-            if (Npatchesi <= 1 .or. Npatchesj <= 1) then
+            if (Npatches(itypei) <= 1 .or. Npatches(itypej) <= 1) then
                 if (RSQ < rangeP_aux*rangeP_aux) then
                     call vlj(RSQ,  sigma_LJ_aux, eps_LJ_aux, VL0_aux, Vrad); e_old_inc = e_old_inc + Vrad
                 end if
@@ -1802,7 +1805,8 @@ attributes(global) subroutine enerGPU(bool_tor, Ndim, Nat_Cell_Max, Ntot_Cell, N
                             Vang  = exp( -(OMG1*OMG1  + OMG2*OMG2 )/sigma_jon_ij ); call get_cosine(COS2N(j4), OMG2N)
                             VangN = exp( -(OMG1N*OMG1N + OMG2N*OMG2N)/sigma_jon_ij )
                             
-                            if (bool_tor == 1 .and. Npatchesi > 1 .and. Npatchesj > 1 .and. Ntor_angle(IndxT1) > 0 .and. Ntor_angle(IndxT2) > 0) then
+                            Vangtor = -1.0_wp; Vangtor_n = -1.0_wp
+                            if (bool_tor == 1 .and. Ntor_angle(IndxT1) > 0 .and. Ntor_angle(IndxT2) > 0) then
                                 call get_torsion(PX2_ref(j4), PY2_ref(j4), PZ2_ref(j4), DX, DY, DZ, v2x,v2y,v2z, mod_v2)
                                 call get_torsion(PX2_ref(j4), PY2_ref(j4), PZ2_ref(j4), DXn, DYn, DZn, v2xn,v2yn,v2zn, mod_v2n)
                                 if (mod_v1 /= 0.0_wp .and. mod_v2 /= 0.0_wp) then
@@ -2028,13 +2032,14 @@ attributes(device) subroutine evaluate_cell_interactions( &
   ! ==============================================================================
   ! KERNEL: subsweep_angular (pot_int == 1)
   ! ==============================================================================
-  attributes(global) subroutine subsweep_angular(RND_state, nstates, overlap_error, bool_tor, Ndim, Nmove, Nat_Cell_Max, &
+  attributes(global) subroutine subsweep_angular(RND_state, nstates, orient_3d, overlap_error, bool_tor, Ndim, Nmove, Nat_Cell_Max, &
                                              Ntot_Cell, Nsubset_Cell, Npatches_max, Ntor_max, Ntypes, &
                                              Npatches, patch, ref_tor, sigma_jon, sigma_tor, sigma_LJ, epsilon_LJ, rangeP, VL0, XOP, &
                                              Ntor_angle, tor_angle, Vpot_Matrix, h, beta, hmax, omax, Sphere_Cell, List_Cell, Map_Cell, &
                                              Nl_Cell, Nat_Cell, DR_Cell, Offset_CB, W_RU, Delta_energy, Ntras_ac, Nrot_ac)
         type(curandStateXORWOW), intent(inout) :: RND_state(0:nstates-1)
         integer, value :: nstates
+        logical, value :: orient_3d
         integer, device, intent(inout) :: overlap_error(0:Ntot_Cell-1)
         integer, device, intent(in) :: Npatches(0:Ntypes-1), Ntor_angle(0:Ntypes*Npatches_max-1)
         integer, device, intent(in) :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1), Map_Cell(0:Ntot_Cell*nnb_cell-1)
@@ -2098,7 +2103,7 @@ attributes(device) subroutine evaluate_cell_interactions( &
                                 Qmove_0 = Q0_old; Qmove_1 = Q1_old; Qmove_2 = Q2_old; Qmove_3 = Q3_old
                             else
                                 itras = 0; Dmove_x = Dx_old; Dmove_y = Dy_old; Dmove_z = Dz_old
-                                call propose_rotation(RND_state, nstates, Indx_Rnd, omax, &
+                                call propose_rotation(RND_state, nstates, Indx_Rnd, orient_3d, omax, &
                                      Q0_old, Q1_old, Q2_old, Q3_old, Qmove_0, Qmove_1, Qmove_2, Qmove_3)
                             end if
                             call rot_matrix(Q0_old,Q1_old,Q2_old,Q3_old,R1); call rot_matrix(Qmove_0,Qmove_1,Qmove_2,Qmove_3,R1N)
@@ -2209,7 +2214,7 @@ attributes(device) subroutine evaluate_cell_interactions( &
   ! ==============================================================================
   ! KERNEL: subsweep_sitesite (pot_int == 2)
   ! ==============================================================================
-  attributes(global) subroutine subsweep_sitesite(RND_state, nstates, overlap_error, Ndim, Nmove, Nat_Cell_Max, &
+  attributes(global) subroutine subsweep_sitesite(RND_state, nstates, orient_3d, overlap_error, Ndim, Nmove, Nat_Cell_Max, &
                                              Ntot_Cell, Nsubset_Cell, Npatches_max, Ntypes, &
                                              Npatches, patch, sigma_LJ, epsilon_LJ, rangeP, VL0, Vpot_Matrix, &
                                              h, beta, hmax, omax, sigp_factor, Rcp_factor, Rc_factor, &
@@ -2217,6 +2222,7 @@ attributes(device) subroutine evaluate_cell_interactions( &
                                              Nl_Cell, Nat_Cell, DR_Cell, Offset_CB, W_RU, Delta_energy, Ntras_ac, Nrot_ac)
         type(curandStateXORWOW), intent(inout) :: RND_state(0:nstates-1)
         integer, value :: nstates
+        logical, value :: orient_3d
         integer, device, intent(inout) :: overlap_error(0:Ntot_Cell-1)
         integer, device, intent(in) :: Npatches(0:Ntypes-1)
         integer, device, intent(in) :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1), Map_Cell(0:Ntot_Cell*nnb_cell-1)
@@ -2280,7 +2286,7 @@ attributes(device) subroutine evaluate_cell_interactions( &
                                 Qmove_0 = Q0_old; Qmove_1 = Q1_old; Qmove_2 = Q2_old; Qmove_3 = Q3_old
                             else
                                 itras = 0; Dmove_x = Dx_old; Dmove_y = Dy_old; Dmove_z = Dz_old
-                                call propose_rotation(RND_state, nstates, Indx_Rnd, omax, &
+                                call propose_rotation(RND_state, nstates, Indx_Rnd, orient_3d, omax, &
                                      Q0_old, Q1_old, Q2_old, Q3_old, Qmove_0, Qmove_1, Qmove_2, Qmove_3)
                             end if
                             call rot_matrix(Q0_old,Q1_old,Q2_old,Q3_old,R1); call rot_matrix(Qmove_0,Qmove_1,Qmove_2,Qmove_3,R1N)
@@ -2396,13 +2402,14 @@ attributes(device) subroutine evaluate_cell_interactions( &
   ! non-adjacent cells are assigned to blocks. Within a cell, threads evaluate 
   ! trial translations/rotations and accept via the Metropolis criterion.
   ! ==============================================================================
-  attributes(global) subroutine subsweep(RND_state, nstates, overlap_error, bool_tor, Ndim, Nmove, Nat_Cell_Max, &
+  attributes(global) subroutine subsweep(RND_state, nstates, orient_3d, overlap_error, bool_tor, Ndim, Nmove, Nat_Cell_Max, &
                                              Ntot_Cell, Nsubset_Cell, Npatches_max, Ntor_max, Ntypes, &
                                              Npatches, patch, ref_tor, sigma_jon, sigma_tor, sigma_LJ, epsilon_LJ, rangeP, VL0, XOP, &
                                              Ntor_angle, tor_angle, Vpot_Matrix, h, beta, hmax, omax, Sphere_Cell, List_Cell, Map_Cell, &
                                              Nl_Cell, Nat_Cell, DR_Cell, Offset_CB, W_RU, Delta_energy, Ntras_ac, Nrot_ac)
         type(curandStateXORWOW), intent(inout) :: RND_state(0:nstates-1)
         integer, value :: nstates
+        logical, value :: orient_3d
         integer, device, intent(inout) :: overlap_error(0:Ntot_Cell-1)
         integer, device, intent(in) :: Npatches(0:Ntypes-1), Ntor_angle(0:Ntypes*Npatches_max-1)
         integer, device, intent(in) :: List_Cell(0:Ntot_Cell*Nat_Cell_Max*2-1), Map_Cell(0:Ntot_Cell*nnb_cell-1)
@@ -2470,7 +2477,7 @@ attributes(device) subroutine evaluate_cell_interactions( &
                                 Qmove_0 = Q0_old; Qmove_1 = Q1_old; Qmove_2 = Q2_old; Qmove_3 = Q3_old
                             else
                                 itras = 0; Dmove_x = Dx_old; Dmove_y = Dy_old; Dmove_z = Dz_old
-                                call propose_rotation(RND_state, nstates, Indx_Rnd, omax, &
+                                call propose_rotation(RND_state, nstates, Indx_Rnd, orient_3d, omax, &
                                      Q0_old, Q1_old, Q2_old, Q3_old, Qmove_0, Qmove_1, Qmove_2, Qmove_3)
                             end if
                             call rot_matrix(Q0_old,Q1_old,Q2_old,Q3_old,R1); call rot_matrix(Qmove_0,Qmove_1,Qmove_2,Qmove_3,R1N)
@@ -2997,7 +3004,7 @@ attributes(device) subroutine evaluate_cell_interactions( &
       else
         call vpatch_angular(DX, DY, DZ, dist, &
              R1, R2, bool_tor, Ntypes, Npatches_max, Ndim, Ntor_max, a, pi, dospi, sigma_tor, &
-             Npatches, patch, sigma_jon, Vpot_Matrix, Ntor_angle, tor_angle, &
+             Npatches, patch, ref_tor, sigma_jon, Vpot_Matrix, Ntor_angle, tor_angle, &
              itypei, itypej, Vangtor_max)
         if (Vangtor_max /= -1.0_wp) then
           FX  = (1.0_wp + tanh(a*(-XOP_aux + dist)))/2.0_wp
@@ -5554,11 +5561,12 @@ attributes(device) subroutine evaluate_cell_interactions( &
   ! DESCRIPTION: Wrapper for `subsweep_LJ` and `subsweep`. It prepares device data, 
   ! manages random number state memory, and passes the offset for checkerboard sweeps.
   ! ==============================================================================
-  subroutine subsweepgpu(pot_int, bool_tor, seed, No_tras_ac, No_rot_ac, Ndim, Nmove, Nat_Cell_Max, Ntot_Cell, Nsubset_Cell, &
+  subroutine subsweepgpu(pot_int, bool_tor, orient_3d, seed, No_tras_ac, No_rot_ac, Ndim, Nmove, Nat_Cell_Max, Ntot_Cell, Nsubset_Cell, &
                          Npatches_max, Ntor_max, Npart_types, Npatches, patch, ref_tor_vec, sigma_jon, sigma_tor, sigma_LJ, epsilon_LJ, rangeP, VL0, XOP, &
                          Ntor_angle, tor_angle, Vpot_Matrix, h, beta, hmax, omax, sigp_factor, Rcp_factor, Rc_factor, &
                          Sphere_Cell, List_Cell, Map_Cell, Nl_Cell, Nat_Cell, DR_Cell, W_RU, Offset_CB, En_tot)
     integer, intent(in) :: bool_tor
+    logical, intent(in) :: orient_3d
     integer(kind=8), intent(in) :: seed
     integer, intent(inout) :: No_tras_ac, No_rot_ac
     integer, intent(in) :: Ndim, Nmove, Nat_Cell_Max, Ntot_Cell, Nsubset_Cell
@@ -5650,13 +5658,13 @@ attributes(device) subroutine evaluate_cell_interactions( &
                                           Ntor_angle_dev, tor_angle_dev, Vpot_Matrix_dev, hdev, beta, hmax, omax, Sphere_Celldev, List_Cell_dev, Map_Cell_dev, &
                                           Nl_Cell_dev, Nat_Cell_dev, DR_Cell_dev, Offset_dev, W_RU_dev, Delta_E_dev, Ntras_ac_dev, Nrot_ac_dev)
     else if (pot_int == 1) then
-        call subsweep_angular<<<nblock,NTHREAD>>>(RND_States, TOTAL_THREADS, overlap_error_dev, bool_tor, Ndim, Nmove, Nat_Cell_Max, &
+        call subsweep_angular<<<nblock,NTHREAD>>>(RND_States, TOTAL_THREADS, orient_3d, overlap_error_dev, bool_tor, Ndim, Nmove, Nat_Cell_Max, &
                                           Ntot_Cell, Nsubset_Cell, Npatches_max, Ntor_max, Npart_types, &
                                           Npatches_dev, patchdev, ref_tor_dev, sigma_jon_dev, sigma_tor, sigma_LJ_dev, epsilon_LJ_dev, range_dev, VL0_dev, XOP_dev, &
                                           Ntor_angle_dev, tor_angle_dev, Vpot_Matrix_dev, hdev, beta, hmax, omax, Sphere_Celldev, List_Cell_dev, Map_Cell_dev, &
                                           Nl_Cell_dev, Nat_Cell_dev, DR_Cell_dev, Offset_dev, W_RU_dev, Delta_E_dev, Ntras_ac_dev, Nrot_ac_dev)
     else if (pot_int == 2 .or. pot_int == 3) then
-        call subsweep_sitesite<<<nblock,NTHREAD>>>(RND_States, TOTAL_THREADS, overlap_error_dev, Ndim, Nmove, Nat_Cell_Max, &
+        call subsweep_sitesite<<<nblock,NTHREAD>>>(RND_States, TOTAL_THREADS, orient_3d, overlap_error_dev, Ndim, Nmove, Nat_Cell_Max, &
                                           Ntot_Cell, Nsubset_Cell, Npatches_max, Npart_types, &
                                           Npatches_dev, patchdev, sigma_LJ_dev, epsilon_LJ_dev, range_dev, VL0_dev, Vpot_Matrix_dev, &
                                           hdev, beta, hmax, omax, sigp_factor, Rcp_factor, Rc_factor, Sphere_Celldev, List_Cell_dev, Map_Cell_dev, &
@@ -6088,15 +6096,9 @@ attributes(device) subroutine evaluate_cell_interactions( &
       real(wp), intent(inout) :: en_i
       integer, intent(out)    :: is_overlap
 
-      integer  :: l, jmol, jmol2, itypej, Indx, j3, j4, kpatch, kpatch2, Indx2, Indx3, Indx4, IndxT1, IndxT2, k
+      integer :: l, jmol, jmol2, itypej, Indx
       real(wp) :: DX, DY, DZ, DXP, DYP, DZP, RSQ, dist, s_LJ_aux, eps_LJ_aux, range_aux, VL0_aux, XOP_aux, Vrad
-      real(wp) :: px_j, py_j, pz_j
-      real(wp) :: Q0j, Q1j, Q2j, Q3j, R211, R212, R213, R221, R222, R223, R231, R232, R233
-      real(wp) :: PX, PY, PZ, PX2, PY2, PZ2, factor_energy
-      real(wp) :: PX1(0:19), PY1(0:19), PZ1(0:19), COS2(0:19)
-      real(wp) :: CSM1M, CSM2M, CSOMG1, CSOMG2, OMG1, OMG2, sigma_jon_ij, Vang, v1x, v1y, v1z, mod_v1
-      real(wp) :: cangle, v12x, v12y, v12z, v12b2, torsion, Utor_max, Utor, dtor, v2x, v2y, v2z, mod_v2
-      real(wp) :: Vangtor_max, Vangtor, FX, FXI
+      real(wp) :: Q0j, Q1j, Q2j, Q3j, R2(0:8), Vangtor_max, FX, FXI
 
       is_overlap = 0
 
@@ -6136,99 +6138,13 @@ attributes(device) subroutine evaluate_cell_interactions( &
                       en_i = en_i + 0.5_wp * Vrad
                   else
                       Q0j = Sphere_Cell(jmol + 3); Q1j = Sphere_Cell(jmol + 4); Q2j = Sphere_Cell(jmol + 5); Q3j = Sphere_Cell(jmol + 6)
-                      R211 = Q0j*Q0j + Q1j*Q1j - Q2j*Q2j - Q3j*Q3j
-                      R212 = 2.0_wp*(Q1j*Q2j - Q0j*Q3j)
-                      R213 = 2.0_wp*(Q1j*Q3j + Q0j*Q2j)
-                      R221 = 2.0_wp*(Q1j*Q2j + Q0j*Q3j)
-                      R222 = Q0j*Q0j - Q1j*Q1j + Q2j*Q2j - Q3j*Q3j
-                      R223 = 2.0_wp*(Q2j*Q3j - Q0j*Q1j)
-                      R231 = 2.0_wp*(Q1j*Q3j - Q0j*Q2j)
-                      R232 = 2.0_wp*(Q2j*Q3j + Q0j*Q1j)
-                      R233 = Q0j*Q0j - Q1j*Q1j - Q2j*Q2j + Q3j*Q3j
-                      
-                      CSM1M = -100.0_wp; CSM2M = -100.0_wp
-                      do j3 = 0, Npatches(itypei)-1
-                          kpatch = Npatches_max*Ndim*itypei + j3*Ndim
-                          PX = patch(kpatch); PY = patch(kpatch+1); PZ = patch(kpatch+2)
-                          PX1(j3) = R1(0)*PX + R1(1)*PY + R1(2)*PZ
-                          PY1(j3) = R1(3)*PX + R1(4)*PY + R1(5)*PZ
-                          PZ1(j3) = R1(6)*PX + R1(7)*PY + R1(8)*PZ
-                          CSOMG1 = (PX1(j3)*DX + PY1(j3)*DY + PZ1(j3)*DZ)/dist
-                          if (CSOMG1 > CSM1M) CSM1M = CSOMG1
-                      end do
-                      
-                      do j4 = 0, Npatches(itypej)-1
-                          kpatch2 = Npatches_max*Ndim*itypej + j4*Ndim
-                          PX2 = patch(kpatch2); PY2 = patch(kpatch2+1); PZ2 = patch(kpatch2+2)
-                          px_j = R211*PX2 + R212*PY2 + R213*PZ2
-                          py_j = R221*PX2 + R222*PY2 + R223*PZ2
-                          pz_j = R231*PX2 + R232*PY2 + R233*PZ2
-                          CSOMG2 = -(px_j*DX + py_j*DY + pz_j*DZ)/dist
-                          COS2(j4) = CSOMG2
-                          if (CSOMG2 > CSM2M) CSM2M = CSOMG2
-                      end do
-                      
-                      Vangtor_max = -1.0_wp
-                      do j3 = 0, Npatches(itypei)-1
-                          v1x = PZ1(j3)*DY - PY1(j3)*DZ
-                          v1y = PX1(j3)*DZ - PZ1(j3)*DX
-                          v1z = PY1(j3)*DX - PX1(j3)*DY
-                          mod_v1 = sqrt(v1x*v1x + v1y*v1y + v1z*v1z)
-                          CSOMG1 = (PX1(j3)*DX + PY1(j3)*DY + PZ1(j3)*DZ)/dist
-                          if (abs(CSOMG1) > 1.0_wp) then
-                              if (abs(CSOMG1) - 1.0_wp < 1.0e-4_wp) CSOMG1 = sign(1.0_wp, CSOMG1)
-                          end if
-                          OMG1 = acos(CSOMG1)
-                          
-                          do j4 = 0, Npatches(itypej)-1
-                              Indx2 = itypei*Npatches_max + j3; Indx3 = Indx2 * Npatches_max * Ntypes; Indx4 = Indx3 + itypej * Npatches_max
-                              factor_energy = Vpot_Matrix(Indx4 + j4)
-                              if (factor_energy > 1.0e-6_wp) then
-                                  CSOMG2 = COS2(j4)
-                                  if (abs(CSOMG2) > 1.0_wp) then
-                                      if (abs(CSOMG2) - 1.0_wp < 1.0e-4_wp) CSOMG2 = sign(1.0_wp, CSOMG2)
-                                  end if
-                                  OMG2 = acos(CSOMG2)
-                                  IndxT1 = Npatches_max*itypei + j3; IndxT2 = Npatches_max*itypej + j4
-                                  sigma_jon_ij = 2.0_wp*sigma_jon(IndxT1)*sigma_jon(IndxT2)
-                                  Vang = exp( -(OMG1*OMG1 + OMG2*OMG2)/sigma_jon_ij )
-                                  
-                                  if (bool_tor == 1 .and. Ntor_angle(IndxT1) > 0 .and. Ntor_angle(IndxT2) > 0) then
-                                      v2x = (R231*patch(Npatches_max*Ndim*itypej + j4*Ndim) + R232*patch(Npatches_max*Ndim*itypej + j4*Ndim+1) + R233*patch(Npatches_max*Ndim*itypej + j4*Ndim+2))*DY &
-                                          - (R221*patch(Npatches_max*Ndim*itypej + j4*Ndim) + R222*patch(Npatches_max*Ndim*itypej + j4*Ndim+1) + R223*patch(Npatches_max*Ndim*itypej + j4*Ndim+2))*DZ
-                                      v2y = (R211*patch(Npatches_max*Ndim*itypej + j4*Ndim) + R212*patch(Npatches_max*Ndim*itypej + j4*Ndim+1) + R213*patch(Npatches_max*Ndim*itypej + j4*Ndim+2))*DZ &
-                                          - (R231*patch(Npatches_max*Ndim*itypej + j4*Ndim) + R232*patch(Npatches_max*Ndim*itypej + j4*Ndim+1) + R233*patch(Npatches_max*Ndim*itypej + j4*Ndim+2))*DX
-                                      v2z = (R221*patch(Npatches_max*Ndim*itypej + j4*Ndim) + R222*patch(Npatches_max*Ndim*itypej + j4*Ndim+1) + R223*patch(Npatches_max*Ndim*itypej + j4*Ndim+2))*DX &
-                                          - (R211*patch(Npatches_max*Ndim*itypej + j4*Ndim) + R212*patch(Npatches_max*Ndim*itypej + j4*Ndim+1) + R213*patch(Npatches_max*Ndim*itypej + j4*Ndim+2))*DY
-                                      mod_v2 = sqrt(v2x*v2x + v2y*v2y + v2z*v2z)
-                                      
-                                      if (mod_v1 /= 0.0_wp .and. mod_v2 /= 0.0_wp) then
-                                          cangle= (v1x*v2x + v1y*v2y + v1z*v2z)/mod_v1/mod_v2
-                                          if (abs(cangle) > 1.0_wp) then
-                                              if (abs(cangle) - 1.0_wp < 1.0e-4_wp) cangle = sign(1.0_wp, cangle)
-                                          end if
-                                          v12x = v1y*v2z - v1z*v2y; v12y = v1z*v2x - v1x*v2z; v12z = v1x*v2y - v1y*v2x
-                                          v12b2 = (v12x*DX + v12y*DY + v12z*DZ)/dist/mod_v1/mod_v2
-                                          if (abs(v12b2) > 1.0_wp) then
-                                              if (abs(v12b2) - 1.0_wp < 1.0e-4_wp) v12b2 = sign(1.0_wp, v12b2)
-                                          end if
-                                          torsion = atan2(v12b2, cangle); Utor_max = -100.0_wp
-                                          do k=0, Ntor_angle(IndxT1)-1
-                                              dtor = torsion - tor_angle(IndxT1*Ntor_max + k)
-                                              if (dtor > pi) then; dtor = dtor - dospi; else if (dtor < -pi) then; dtor = dtor + dospi; end if
-                                              Utor = exp( -dtor*dtor/sigma_tor )
-                                              if (Utor > Utor_max) Utor_max = Utor
-                                          end do
-                                          Vangtor = factor_energy*Vang*Utor_max
-                                      end if
-                                  else
-                                      Vangtor = factor_energy*Vang
-                                  end if
-                                  if (Vangtor > Vangtor_max) Vangtor_max = Vangtor
-                              end if
-                          end do
-                      end do
-                      
+                      call rot_matrix(Q0j,Q1j,Q2j,Q3j,R2)
+
+                      call vpatch_angular(DX, DY, DZ, dist, &
+                           R1, R2, bool_tor, Ntypes, Npatches_max, Ndim, Ntor_max, a, pi, dospi, sigma_tor, &
+                           Npatches, patch, ref_tor, sigma_jon, Vpot_Matrix, Ntor_angle, tor_angle, &
+                           itypei, itypej, Vangtor_max)
+
                       if (Vangtor_max /= -1.0_wp) then
                           FX  = (1.0_wp + tanh( a*(-XOP_aux + dist) ))/2.0_wp
                           FXI = (1.0_wp - tanh( a*(-XOP_aux + dist) ))/2.0_wp
@@ -6801,7 +6717,8 @@ attributes(device) subroutine evaluate_cell_interactions( &
                           IndxT1 = Npatches_max*itypei + j3; IndxT2 = Npatches_max*itypej + j4
                           sigma_jon_ij = 2.0_wp*sigma_jon(IndxT1)*sigma_jon(IndxT2)
                           Vang = exp( -(OMG1*OMG1 + OMG2*OMG2)/sigma_jon_ij )
-                          if (bool_tor == 1 .and. Npatches(itypei) > 1 .and. Npatches(itypej) > 1 .and. Ntor_angle(IndxT1) > 0 .and. Ntor_angle(IndxT2) > 0) then
+                          Vangtor = -1.0_wp
+                          if (bool_tor == 1 .and. Ntor_angle(IndxT1) > 0 .and. Ntor_angle(IndxT2) > 0) then
                             v2x = PZ2_ref(j4)*DY - PY2_ref(j4)*DZ; v2y = PX2_ref(j4)*DZ - PZ2_ref(j4)*DX; v2z = PY2_ref(j4)*DX - PX2_ref(j4)*DY
                             mod_v2 = sqrt(v2x*v2x + v2y*v2y + v2z*v2z)
                             if (mod_v1 /= 0.0_wp .and. mod_v2 /= 0.0_wp) then
@@ -6918,7 +6835,8 @@ attributes(device) subroutine evaluate_cell_interactions( &
                             sigma_jon_ij = 2.0_wp*sigma_jon(IndxT1)*sigma_jon(IndxT2)
                             Vang = exp( -(OMG1*OMG1 + OMG2*OMG2)/sigma_jon_ij )
                             
-                            if (bool_tor == 1 .and. Npatches(itypei) > 1 .and. Npatches(itypej) > 1 .and. Ntor_angle(IndxT1) > 0 .and. Ntor_angle(IndxT2) > 0) then
+                            Vangtor = -1.0_wp
+                            if (bool_tor == 1 .and. Ntor_angle(IndxT1) > 0 .and. Ntor_angle(IndxT2) > 0) then
                               v2x = PZ2_ref(j4)*DY - PY2_ref(j4)*DZ; v2y = PX2_ref(j4)*DZ - PZ2_ref(j4)*DX; v2z = PY2_ref(j4)*DX - PX2_ref(j4)*DY
                               mod_v2 = sqrt(v2x*v2x + v2y*v2y + v2z*v2z)
                               if (mod_v1 /= 0.0_wp .and. mod_v2 /= 0.0_wp) then

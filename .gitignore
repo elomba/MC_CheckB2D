@@ -1,6 +1,10 @@
 src/build/
 /bin/
 /bin_dev/
+/bin_vmmc/
 /test_cases/*/work/
 *.o
 *.mod
+
+# third-party reference papers (not redistributed)
+/refs/

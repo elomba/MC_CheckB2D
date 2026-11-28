@@ -37,7 +37,7 @@ Subroutine MCsweep()
         ! Call GPU kernel to perform MC moves for all cells in this set
         ! Each GPU block handles one cell independently
         ! Performs Nmove trial moves (translations + rotations) per particle
-        Call subsweepgpu(pot_int, bool_tor, seed, ntrans_ac, nrot_ac, Ndim, Nmove, &
+        Call subsweepgpu(pot_int, bool_tor, orient_3d, seed, ntrans_ac, nrot_ac, Ndim, Nmove, &
           & Nat_Cell_Max, Ntot_Cell, Nsubset_Cell,  &
           & Nrb_sites_max, Ntor_Max, Npart_types, & 
           & Nrb_sites, patch, ref_tor_vec, sigma_jon, sigma_tor_jon, sigma_LJ,&
