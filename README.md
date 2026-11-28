@@ -310,7 +310,7 @@ when VMMC is enabled.
 | `vmmc_nmoves` | 0 | Attempts per batch. Zero uses the number of particles |
 | `vmmc_dmax` | 0.2 | Positive translation disk radius in simulation length units |
 | `vmmc_rotmax` | 0.3 | Maximum rotation angle in radians, in the interval (0, π] |
-| `vmmc_alpha` | 1.0 | Exponent of the pseudocluster size cap, P(cap ≥ n) = n^(−α), in [0, 1]. 1 is standard VMMC (1/n damping); 0 removes the cap (only moves of the whole system are rejected). The cap is drawn independently of the configuration and applied identically to the reverse move, so detailed balance holds for any α. Only α = 1 has been validated by sampling so far |
+| `vmmc_alpha` | 1.0 | Exponent of the pseudocluster size cap, P(cap ≥ n) = n^(−α), in [0, 1]. 1 is standard VMMC (1/n damping); 0 removes the cap (only moves of the whole system are rejected). The cap is drawn independently of the configuration and applied identically to the reverse move, so detailed balance holds for any α. Experimental for α < 1: only α = 1 is fully validated (see `patches/vmmc_alpha_validation.md`) |
 
 The seed is uniform over particles. Translations are uniform over the disk
 and rotations are uniform over the symmetric angle interval about the seed.

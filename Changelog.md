@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.3.1] - 2026-11-28
 
-- Added `vmmc_alpha` (default 1.0, range [0, 1]) to `&Control_Params`: exponent of the VMMC pseudocluster size cap, P(cap >= n) = n^(-alpha). The default reproduces the validated 1.3 behaviour. Smaller values allow larger pseudoclusters (0 = no cap). Sampling validation for alpha < 1 is in progress (`MCCB_VMMC_ALPHA` in `test_cases/vmmc`).
+- Added `vmmc_alpha` (default 1.0, range [0, 1]) to `&Control_Params`: exponent of the VMMC pseudocluster size cap, P(cap >= n) = n^(-alpha). The default reproduces the validated 1.3 behaviour. Smaller values allow larger pseudoclusters (0 = no cap). Experimental for alpha < 1: validated so far only for alpha = 1 (identical to 1.3, same random-number consumption) and, at weak binding (epsilon 0.15, mean cluster size 1.05, so the cap is barely exercised), by 16 runs (plain MC and alpha = 1, 0.5, 0 with 4 seeds each) that agree in energy and pressure within errors (VMMC modes 0.007-0.010 kT below plain MC, 1.2-1.6 sigma). The decisive comparison (alpha = 1 versus 0 at epsilon = 1.0, dense clusters) and an automatic `vmmc_sampling` test with alpha < 1 are still pending; details in `patches/vmmc_alpha_validation.md`. The detailed-balance argument is analytical (the cap is independent of the configuration and the reverse move uses the same size).
 
 ---
 
