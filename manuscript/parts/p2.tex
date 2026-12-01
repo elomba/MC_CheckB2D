@@ -1,0 +1,292 @@
+
+\section{Software Description}
+\label{sec:software}
+
+\subsection{Program Structure}
+
+The source is organized in the same modules as the three-dimensional code:
+\texttt{Definitions.cuf} (precision, configuration, potential and cell
+structures), \texttt{Main.cuf} (MC loop and control),
+\texttt{InitializeCheckerboard.cuf} and \texttt{UpdateCheckerboard.cuf}
+(planar cell grid, rebuilt after area changes),
+\texttt{MCsweep\_Checkerboard.cuf}, \texttt{Subsweep\_Energy\_CUDA.cuf}
+(CUDA kernels for energies and moves), \texttt{Shift\_Cells.cuf} (random
+grid shifts), \texttt{Volume\_move.cuf} (area moves), \texttt{energy.cuf}
+and \texttt{CB\_system\_energy\_gpu.cuf} (CPU and GPU energies),
+\texttt{mod\_avbmc.cuf}, \texttt{mod\_clusters.cuf} (planar DBSCAN),
+\texttt{mod\_vmmc.cuf} (host VMMC with a linked-cell neighbor search),
+\texttt{lammps\_hmc\_wrapper.cuf} (HMC) and \texttt{netcdf\_trajectory.cuf}.
+The \texttt{make} targets build one binary per host CPU generation
+(\texttt{v3}, AVX2; \texttt{v4}, AVX-512), selected at run time by a
+launcher script.
+
+\subsection{Input and Output}
+
+The run is controlled by Fortran namelists (\texttt{\&Control\_Params},
+\texttt{\&MC\_Params}, \texttt{\&Potential\_Params},
+\texttt{\&Lammps\_Params}) in \texttt{datos.nml}, followed by the pair
+parameter matrices, and an initial configuration in LAMMPS data format with
+the $z$ coordinate of all atoms equal. Table~\ref{tab:nml_2d} lists the
+control variables that are specific to the planar version or to the
+sampling algorithms of this document. Outputs are
+\texttt{run-data.dat} (thermodynamic series), \texttt{trajectory.nc}
+(NetCDF), LAMMPS-style text, XYZ and dump trajectories,
+\texttt{data.restart} with \texttt{input-restart.nml} (restart), and
+\texttt{clusevol\_mc.dat} (cluster statistics). Three runnable examples,
+\texttt{HS2D}, \texttt{LJ2D} and \texttt{TABLE2D}, and a four-patch binary
+Palaia--\v{S}ari\'{c} example with plain, AVBMC, VMMC and combined inputs
+(\texttt{PALAIA2D\_VMMC}) are distributed with the code.
+
+\begin{table*}[t]
+\centering
+\caption{Selected input variables of the planar code.}
+\label{tab:nml_2d}
+\small
+\begin{tabular}{p{0.30\textwidth}p{0.14\textwidth}p{0.48\textwidth}}
+\hline
+Variable & Default & Meaning \\
+\hline
+\texttt{Nmove} & -- & Trial moves per particle in each sweep (0 skips the sweep, for VMMC-only runs) \\
+\texttt{npt}, \texttt{pres}, \texttt{Nvolf} & \texttt{.false.} & $NpT$ ensemble, reduced 2D pressure, sweeps between area proposals \\
+\texttt{iscale} & -- & 0, 1: square box with area proposals (\texttt{vmax(0)}); 2: independent $L_x$, $L_y$ \\
+\texttt{hmax}, \texttt{omax} & -- & Translation width; rotation width (radians in planar mode, quaternion amplitude in $0$--$0.5$ in \texttt{orient\_3d}) \\
+\texttt{orient\_3d} & \texttt{.false.} & Full 3D orientations of particles confined to the plane (\texttt{LJG}, \texttt{SSP}, \texttt{SB}) \\
+\texttt{ncluster}, \texttt{rcl}, \texttt{minPts} & 0, 1.8, 5 & Cluster analysis and AVBMC interval, clustering cutoff, DBSCAN core threshold \\
+\texttt{avbmc\_p\_in}, \texttt{avbmc\_k\_trials}, \texttt{avbmc\_rbind} & 0.5, 10, $1.5\,$\texttt{rangepp} & AVBMC IN probability, Rosenbluth trials, disk radius \\
+\texttt{vmmc} & \texttt{.false.} & Enable host VMMC \\
+\texttt{n\_vmmc} & 10 & Sweeps between VMMC batches \\
+\texttt{vmmc\_nmoves} & 0 & Attempts per batch (0: $N$) \\
+\texttt{vmmc\_dmax}, \texttt{vmmc\_rotmax} & 0.2, 0.3 & Translation disk radius; maximum rotation angle (rad) \\
+\texttt{vmmc\_alpha} & 1.0 & Exponent of the pseudocluster size cap, in $[0,1]$ \\
+\texttt{swap\_moves} & \texttt{.false.} & Identity swaps (two or more species) \\
+\hline
+\end{tabular}
+\end{table*}
+
+\section{Verification and Validation}
+\label{sec:verification}
+
+The acceptance tests are distributed with the code in \texttt{test\_cases/}.
+Uncertainties are one standard error from 20 contiguous blocks unless
+stated otherwise. Host tests link the production Fortran routines with
+the device uploads omitted. GPU tests run the production executable. A
+statistical comparison passes when the two estimates agree within the
+quoted multiple of the combined standard error.
+
+\subsection{Planar Topology and Input Reading}
+
+The planar checkerboard builder was checked on $4\times4$, $6\times6$,
+$6\times8$, $10\times12$ and $64\times64$ grids, including the
+rebuild after an area change. The tests verify that the eight
+neighbors of each cell are distinct and reciprocal, that the periodic
+displacement vectors are correct, that every cell belongs to exactly one
+parity set, that same-set swap pairs are disjoint, and that every particle
+belongs to exactly one cell. The cluster-row builder matched a
+brute-force $xy$ neighbor search even with deliberately nonzero stored $z$
+values. For a periodic AVBMC relocation the linked-cell energy change
+($35.48315895$) agrees with a full recomputation ($35.48315586$). The
+reader accepts planar data and restart files, applies the same $z$-bounds convention to
+standard and wide input bounds, and rejects an input with a $z$ spread of $0.01$ and a nonplanar input.
+
+\subsection{Lennard-Jones Fluid}
+
+For identical configurations of 2304 particles at $T^*=1.5$, the total
+energy of the host energy routine agrees with LAMMPS (2D, shifted potential, $2.5\sigma$ cutoff) to a
+relative error of $2.6\times10^{-8}$ at $\rho^*=0.3$ and $2.4\times10^{-7}$
+at $\rho^*=0.6$. For the equilibrium state at $\rho^*=0.3$,
+$T^*=1.5$, a multi-seed run of the GPU code gives
+$U/N=-0.67745(5)$ and $P=0.53344(32)$, against $-0.67813(77)$ and $0.53399(75)$ from
+LAMMPS MD ($0.9\sigma$ and $-0.7\sigma$). A shorter single-seed case had
+found the pressure $2.1$ standard errors above LAMMPS, which is within
+what the multi-seed test shows to be a fluctuation.
+
+\subsection{Hard Disks}
+
+Table~\ref{tab:hd} compares the production contact-pressure estimator
+applied to independent 256-particle Metropolis samples with the Henderson
+equation of state. The relative differences are $\le0.3\%$. For the
+GPU simulations the polynomial estimator agrees with the Kolafa--Rottner
+equation of state \cite{kolafa2006hd} within about one standard error for the
+cases tested (Sec.~\ref{sec:algo_models}), whereas the former log-linear
+fit was biased by $-0.78\%$ at $N=576$. An independent computation of
+$g(\sigma^+)$ in annuli gives $1.165(26)$, $1.782(17)$ and $3.123(20)$ at
+$\eta=0.1$, $0.3$ and $0.5$, and the relation $1+2\eta g(\sigma^+)$ agrees with the production
+estimator to $4.6\times10^{-9}$ on the same frames. An $NpT$ run at the pressure of
+$\eta=0.3$ gives $\rho\sigma^2=0.3826(4)$ against $0.3820$ from the equation of state ($0.15\%$).
+
+\begin{table}[t]
+\centering
+\caption{Compressibility factor $Z=\beta P/\rho$ of hard disks: production estimator on
+independent 256-particle samples and Henderson equation of state.}
+\label{tab:hd}
+\small
+\begin{tabular}{cccc}
+\hline
+$\eta$ & Production $Z$ & Henderson $Z$ & Rel.\ diff. \\
+\hline
+0.1 & 1.2331(51) & 1.236111 & 0.25\% \\
+0.3 & 2.0694(101) & 2.063776 & 0.27\% \\
+0.5 & 4.1226(204) & 4.125000 & 0.06\% \\
+\hline
+\end{tabular}
+\end{table}
+
+\subsection{Patchy Particles}
+
+For planar \texttt{SSP}, step-zero GPU and CPU energies of 100 particles with
+three or four patches agree with LAMMPS (\texttt{run 0}, rigid bodies) to a
+relative difference of about $4\times10^{-6}$ (the acceptance threshold is
+$10^{-5}$), and \texttt{LJG} agrees with an independent NumPy evaluation. The
+\texttt{SB} energy and virial, the geometry rejection, the quaternion
+projection and the molecular pressure (by finite differences under area
+scaling) are also checked. Four seeded two-particle NVT chains for
+\texttt{SSP} and \texttt{LJG} agree, within three standard errors, with
+deterministic radial and angular quadrature for the total energy, the
+mutual orientation and the alignment of the patches with the line of
+centers, which tests the $z$-rotation proposal and its detailed
+balance. For 256 rigid \texttt{SSP} particles at $\rho^*=0.4$, $T^*=1.25$ the
+code gives $U/N=-0.1240(5)$ and $P=0.9575(18)$, versus $-0.1239(7)$ and
+$0.9577(11)$ from 2D rigid-body LAMMPS MD.
+
+The confined three-dimensional mode (\texttt{orient\_3d}) is checked with a
+shared 100-particle fixture against the three-dimensional code
+(\texttt{SSP}, \texttt{LJG}, \texttt{SB}), against rigid-body LAMMPS and NumPy
+for static energies, the area derivative at fixed orientations and the
+torsion sign, with two-particle SO(3) quadrature
+based on Sobol sequences (requiring in addition a clear contrast with the
+$z$-rotation-only or torsion-free control), and with $NpT$, swap and AVBMC
+acceptance runs. The suite is included in the distribution; we do not
+reproduce its numbers here.
+
+\subsection{Virtual-Move Monte Carlo}
+\label{sec:verif_vmmc}
+
+The VMMC implementation was verified at two levels. Host tests compare the
+VMMC pair energies with the analytic two-particle value for the \texttt{SSP}
+WCA, flat-well and cosine-tail regions (with AA and BB controls), check
+restart and parameter validation, and compare the incrementally updated
+energy with an independent full recomputation, for \texttt{TABLE} and for
+confined three-dimensional \texttt{LJG} and \texttt{SSP}.
+
+The sampling tests check that VMMC does not alter the equilibrium
+distribution. On the GPU, VMMC-only, MC+VMMC and MC+AVBMC+VMMC were compared
+with plain MC for several systems, using the energy per particle, the
+pressure and histograms of cluster sizes, separations and \texttt{SSP}
+alignment, with a threshold of three combined standard errors. All
+comparisons passed for two-particle \texttt{SSP} (12 seeds, also against exact
+Boltzmann quadrature), three-particle \texttt{SSP}, a strongly bound
+four-particle Lennard-Jones system (pseudoclusters with more than two
+particles are about $1.1\%$ of the attempts, with about $6\times10^{4}$
+accepted), the same system with a tabulated shifted LJ potential
+(\texttt{TABLE}), and a 128-particle weakly bound \texttt{SSP} mixture. Not
+covered are tables with flat stretches of exactly zero energy inside the
+range and tables with very large energy steps, because pairs of
+exactly zero energy are considered non-interacting.
+The size cap exponent \texttt{vmmc\_alpha} reproduces the validated
+behavior for $\alpha=1$. For $\alpha=0.5$ and $0$ the strongly bound LJ
+system passes (three seeds, worst deviation $1.5$ combined standard errors) and a
+weak-binding case agrees in energy and pressure, but the comparison in
+dense strongly bound clusters is pending, and values $\alpha<1$ are
+experimental.
+
+\paragraph{Coalescence benchmark}
+Two matched seeds of an 800-particle binary \texttt{SSP}
+mixture (400 particles of each species, four patches, bond depth $8\,k_BT$) were run for
+500,000 sweeps on an NVIDIA H200 NVL GPU with plain MC, MC+AVBMC, MC+VMMC
+and MC+AVBMC+VMMC. Table~\ref{tab:vmmc_eff} reports the first sampled
+time at which the periodic bond graph contains a cluster that winds around the box
+or the largest component exceeds half the system. Neither plain MC nor
+MC+AVBMC coalesces within the run (largest fraction below $0.10$ at
+the end), whereas VMMC does in both seeds. The speed-ups are lower
+bounds of at least $1.8$ and $3.1$ in sweeps, and $1.6$ and $2.9$ in wall time, for the two seeds. The host
+VMMC time is 333--405 s per run, about $6$--$8\%$ of the wall time.
+
+\begin{table}[t]
+\centering
+\caption{First coalescence event (sweeps; seeds 1 / 2) and largest bond-component fraction at the end.}
+\label{tab:vmmc_eff}
+\small
+\begin{tabular}{lcc}
+\hline
+Mode & First event (sweeps) & Max.\ fraction \\
+\hline
+plain MC & none & 0.093 / 0.090 \\
+MC+AVBMC & none & 0.084 / 0.076 \\
+MC+VMMC & 276,000 / 159,800 & 0.965 / 0.938 \\
+MC+AVBMC+VMMC & 314,200 / 201,300 & 0.966 / 0.969 \\
+\hline
+\end{tabular}
+\end{table}
+
+\subsection{AVBMC, Identity Swaps and Hybrid Monte Carlo}
+
+For AVBMC, the host test of the production proposal routine drew 100,000
+positions inside and 100,000 outside a periodic disk of radius $1.5$. All of
+them were in the correct region at $z=0$, and the mean interior squared
+radius was $1.1271(21)$ against the uniform-disk value $1.125$ ($0.19\%$). The GPU
+tests compare Lennard-Jones at $\rho^*=0.25$, $T^*=1.0$ and \texttt{SSP} (three
+seeds with and without AVBMC, energy per particle within three combined
+standard errors) with AVBMC switched off and on, and require accepted IN
+and OUT moves. AVBMC is also part of the MC+AVBMC+VMMC mode of the VMMC
+sampling tests. Unlike in the case of VMMC, we have not performed an
+independent statistical test of the AVBMC detailed balance (for example, a
+comparison of cluster-size distributions at strong binding) for the planar code, and
+the evidence for it is this agreement of the on/off runs, the sampling
+tests, and the analytical construction of the acceptance rule.
+
+For identity swaps, the GPU test compares the energy per particle and the
+pressure of a binary Lennard-Jones fluid with swaps off and on, and checks
+the accepted swap counts and the conservation of the species counts. In the
+regression of release 1.1 the I/O, hard-disk, $g(r)$, AVBMC, HMC, swap and
+example cases passed on the GPU. We have not carried out an independent
+statistical study of the swaps in two dimensions beyond these checks.
+
+For HMC, the host test loaded a \texttt{TABLE} potential in LAMMPS with
+\texttt{dimension 2} and \texttt{fix enforce2d}. After 20 steps all 64
+particles had exactly zero $z$ position and $z$ velocity, and the kinetic
+energy was nonzero. The initial kinetic energy ($70.7$) is consistent with the
+two-dimensional Maxwell mean of $64$ and standard deviation of $8$, the
+Hamiltonian change of the trajectory was $+3.8\times10^{-4}$ (acceptance
+probability $0.9996$), and the code rejects rigid-body \texttt{SSP} HMC.
+
+\section{Conclusions}
+\label{sec:conclusions}
+
+We have documented \texttt{MCCB-gpu 2D}, a GPU checkerboard Monte Carlo
+code for two-dimensional fluids, with a four-sublattice, eight-neighbor
+decomposition, area-based $NpT$ sampling, hard-disk, Lennard-Jones, tabulated and patchy models with planar or confined three-dimensional
+orientations, and the AVBMC, VMMC, identity-swap and Hybrid Monte
+Carlo algorithms. The acceptance tests agree with LAMMPS, with exact
+two-particle quadrature, with the hard-disk equation of state, and, for VMMC, with plain Metropolis sampling. In a
+binary patchy benchmark VMMC coalesces clusters at least $1.8$--$3.1$ times
+earlier in sweeps than plain MC or AVBMC.
+
+The limits of the present release are the following. There are no
+two-dimensional scaling benchmarks, and the AVBMC and swap algorithms
+have not been verified by independent detailed-balance studies in the planar code. Torsional
+\texttt{LJG} is available only with \texttt{orient\_3d}. Rigid-body HMC
+for \texttt{SSP} is not supported. VMMC treats pairs of exactly zero energy as non-interacting,
+and the size-cap exponent \texttt{vmmc\_alpha}$<1$ is experimental. The
+code and the tests are distributed with the repository.
+
+\section*{Declaration of generative AI and AI-assisted technologies}
+
+The authors used AI-assisted tools (Anthropic Claude and OpenAI Codex) for
+porting the code from the three-dimensional version, for writing
+parts of the test drivers and documentation, and for preparing this
+document. The generated code was reviewed by the authors and checked with
+the tests described in Sec.~\ref{sec:verification}. The authors reviewed the manuscript and
+take full responsibility for its content.
+
+\section*{Declaration of Competing Interest}
+The authors declare that they have no known competing financial
+interests or personal relationships that could have appeared to
+influence the work reported in this paper.
+
+\section*{Acknowledgements}
+This work was supported by the Spanish Ministry of Science, Innovation
+and Universities (MICIU/AEI/10.13039/501100011033) and by ``ERDF A way
+of making Europe'' through Grant PID2023-151751NB-I00. Computational
+resources were provided by the high-performance computing clusters at
+the Instituto de Qu{\'{i}}mica F{\'{i}}sica Blas Cabrera (IQF-CSIC).
+

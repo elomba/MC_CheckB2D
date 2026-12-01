@@ -1,0 +1,840 @@
+\documentclass[final,5p,times,twocolumn]{elsarticle}
+
+\usepackage{amsmath,amssymb,amsfonts,bm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{siunitx}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{microtype}
+
+\renewcommand{\dbltopfraction}{0.95}
+\renewcommand{\textfraction}{0.05}
+\renewcommand{\dblfloatpagefraction}{0.9}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!70!black,
+    citecolor=blue!70!black,
+    urlcolor=blue!70!black
+}
+
+\begin{document}
+
+\begin{frontmatter}
+
+\title{\textbf{MCCB-gpu 2D: A GPU-Accelerated Checkerboard Monte Carlo
+    Code for Two-Dimensional Fluids and Patchy Colloids with Virtual-Move,
+    Aggregation-Volume-Bias and Identity-Swap Sampling}}
+
+\author[iqf]{Antonio D{\'{i}}az-Pozuelo}
+\ead{a.diaz@iqf.csic.es}
+\author[iqf]{Enrique Lomba}
+\ead{e.lomba@iqf.csic.es}
+\author[iqf]{Eva G. Noya\corref{cor}}{}
+\ead{eva.noya@iqf.csic.es}
+
+\cortext[cor]{Corresponding author.}
+\address[iqf]{Instituto de Qu{\'{i}}mica F{\'{i}}sica Blas Cabrera
+  (IQF-CSIC), CSIC, Serrano 119, 28006 Madrid, Spain}
+
+\begin{abstract}
+We describe \texttt{MCCB-gpu 2D}, the two-dimensional version of the
+\texttt{MCCB-gpu} Monte Carlo (MC) code, written in CUDA Fortran for
+graphics processing units (GPUs). Particle centers move in the periodic
+$xy$ plane, and trial moves are executed concurrently on the GPU with a
+checkerboard decomposition into four interleaved sublattices of square
+cells, each cell having eight neighbors. The code supports the canonical
+($NVT$) and isobaric-isothermal ($NpT$, area moves) ensembles for hard
+disks, truncated and shifted Lennard-Jones fluids, tabulated isotropic
+potentials, and patchy particles (Lennard-Jones-Gauss, site-site and
+Sanchez-Burgos models) with either a single in-plane orientation angle or
+full three-dimensional orientations of particles whose centers are
+confined to the plane. Sampling in strongly associating or jammed systems is enhanced
+with aggregation volume bias Monte Carlo (AVBMC) using disk-shaped
+proposal regions, host virtual-move Monte Carlo (VMMC) with rigid
+pseudocluster translations and rotations, GPU identity swaps for
+multicomponent mixtures, and Hybrid Monte Carlo coupled in memory to
+two-dimensional LAMMPS molecular dynamics. We document the algorithms
+and the acceptance tests against LAMMPS, exact two-particle quadrature,
+the hard-disk equation of state, and plain Metropolis sampling. In a
+binary patchy-particle benchmark VMMC reaches
+a percolating, coalesced state at least $1.8$--$3.1$ times earlier (in
+sweeps) than plain MC and AVBMC, neither of which coalesced in the run.
+This document accompanies release 1.3.1 of the code and is provided as
+technical documentation.
+\end{abstract}
+
+\begin{keyword}
+Monte Carlo simulation \sep GPU acceleration \sep Two-dimensional fluids \sep Checkerboard domain decomposition \sep Virtual-move Monte Carlo \sep Aggregation volume bias Monte Carlo \sep Patchy colloids \sep Hard disks
+\end{keyword}
+
+\end{frontmatter}
+
+\noindent
+{\small
+\textbf{Program information}
+\begin{description}
+  \item[\textit{Program title:}] \texttt{MCCB-gpu 2D} (repository \texttt{MC\_CheckB2D}), version 1.3.1
+  \item[\textit{Repository:}] \url{https://github.com/elomba/MC_CheckB2D} (two-dimensional code); the three-dimensional code is at \url{https://github.com/adpozuelo/MC_Checkerboard}.
+  \item[\textit{Licensing:}] GNU General Public License v3.0 (GPLv3)
+  \item[\textit{Language:}] Fortran 2008, CUDA Fortran, Python 3 (test drivers)
+  \item[\textit{Requirements:}] NVIDIA HPC SDK, NetCDF-Fortran, an NVIDIA GPU, and the LAMMPS shared library (optional, for HMC)
+\end{description}
+}
+
+\section{Introduction}
+\label{sec:intro}
+
+Two-dimensional fluids are relevant to monolayers, membranes,
+interfaces, confined colloids and surface-adsorbed molecules, and they
+exhibit specific phenomena, such as the hexatic phase of hard disks
+\cite{frenkel2001understanding,allen2017computer}. Patchy colloids confined to a plane assemble
+into open lattices, quasicrystalline motifs and gels
+\cite{bianchi2006phase,sciortino2007patchy,Noya21,palaia2022patchy}. The three-dimensional
+checkerboard code \texttt{MCCB-gpu} \cite{MC-GPU} has been used for
+patchy-particle assembly \cite{Noya21,Noya25,Kowaguchi25} and hard-sphere
+\cite{MacDowell26} simulations. Here we document its
+two-dimensional version, \texttt{MCCB-gpu 2D}, which starts from release
+2.9.2 of the three-dimensional code and retains its CUDA Fortran
+checkerboard layout, input formats and sampling algorithms.
+
+Standard Metropolis Monte Carlo is serial by construction, and it suffers
+from kinetic arrest in dense or strongly associating systems
+\cite{ninarello2017models,whitelam2007avoiding,rovigatti2018simulate}. The
+checkerboard algorithm \cite{preis2009gpu,anderson2013checkerboard}
+solves the first problem by partitioning the box into cells assigned to
+interleaved, mutually non-interacting sublattices, so that thousands of
+trial moves are evaluated concurrently on a GPU. The two-dimensional
+version is the direct analogue of this construction with four sublattices
+(Sec.~\ref{sec:algo_cb}). The second problem is addressed with
+aggregation volume bias Monte Carlo (AVBMC)
+\cite{chen2000avbmc,chen2001avbmc}, virtual-move Monte Carlo (VMMC)
+\cite{whitelam2007avoiding,whitelam2009role}, identity swaps, and Hybrid
+Monte Carlo \cite{duane1987hybrid,mehlig1992hybrid} with LAMMPS
+\cite{thompson2022lammps}. This manuscript describes the planar
+specifics of each of these elements and the tests that were run to check them.
+It is intended as technical documentation of the code, and not as a
+performance study: we do not report two-dimensional scaling
+benchmarks.
+
+The document is organized as follows. Section~\ref{sec:algorithms}
+describes the algorithms, Sec.~\ref{sec:software} the program structure
+and the input, Sec.~\ref{sec:verification} the verification, and
+Sec.~\ref{sec:conclusions} gives conclusions and the limitations of the
+current release.
+
+\section{Theoretical Formulation and Algorithms}
+\label{sec:algorithms}
+
+\subsection{Two-Dimensional Checkerboard Decomposition}
+\label{sec:algo_cb}
+
+The checkerboard scheme follows Anderson \emph{et al.}
+\cite{anderson2013checkerboard}. Consider a periodic box of area
+$A=L_xL_y$ containing $N$ particles, with a pair potential that vanishes beyond
+a cutoff $r_{\rm cut}$ (the maximum interaction range). The box is
+divided into an even grid of $M_x\times M_y\geq 4\times4$ square cells of
+linear size $L_{c,\alpha}=L_\alpha/M_\alpha\geq r_{\rm cut}$ (the code
+uses a target cell width of about $1.1\,r_{\rm cut}$). Each cell
+$(c_x,c_y)$ belongs to one of four sublattices according to its parity,
+\begin{equation}
+ \mathcal{C}(c_x,c_y)=(c_x \bmod 2)+2\,(c_y \bmod 2),
+ \qquad \mathcal{C}\in\{0,1,2,3\}.
+ \label{eq:parity2d}
+\end{equation}
+Two distinct cells of the same sublattice are separated by at least one
+full cell, that is, by a distance not smaller than $r_{\rm cut}$, so that no
+particle in one of them can interact with a particle in the other. During a
+sub-sweep one sublattice is active. A CUDA thread block is assigned to
+each active cell and performs the trial moves of its particles. Moves
+leaving the cell are rejected, so that the energy change involves only the
+cell itself and its eight neighbors, which belong to the three
+inactive sublattices and are held fixed. This guarantees the absence of
+read-write races between blocks without locks. A sweep visits the four
+sublattices in a shuffled order, and the cell grid is shifted by a random
+origin after a number of sweeps to ensure ergodicity.
+
+The coordinate and trajectory records keep three coordinates for
+compatibility with the three-dimensional code. On input all $z$ coordinates must agree within $10^{-6}$, the code recenters them to $z=0$ and
+uses the bounds $[-0.5,0.5)$ for all data and trajectory files. The cell grid is
+genuinely planar, with a single layer along $z$. Compared to the
+three-dimensional grid, each active cell visits eight neighbor cells instead of
+26 (a $69.2\%$ reduction), and the number of sublattices is four instead
+of eight.
+
+\subsection{Canonical and Isobaric-Isothermal Sampling}
+\label{sec:algo_npt}
+
+In the $NVT$ ensemble a trial move displaces a particle by a vector with
+Cartesian components uniform in $[-h_{\max},h_{\max}]$, and it is accepted with
+probability $\min[1,\exp(-\beta\Delta U)]$ evaluated on the GPU. The
+translation and rotation widths can be adapted during equilibration
+(\texttt{displ\_update}) and are kept fixed in production.
+
+In the $NpT$ ensemble area moves are proposed every \texttt{Nvolf} sweeps.
+For a square box (\texttt{iscale} $=0,1$) the area is changed by a symmetric
+proposal $A'=A+\delta A$, with $\delta A$ uniform in
+$[-v_{\max}/2,v_{\max}/2]$, and all coordinates are scaled affinely. With
+independent symmetric proposals of $L_x$ and $L_y$ (\texttt{iscale} $=2$)
+the box can change shape. In all modes the move is accepted with
+probability
+\begin{equation}
+ P_{\rm acc}=\min\left\{1,\exp\left[-\beta\left(\Delta U+P\Delta A\right)
+ +N\ln\frac{A'}{A}\right]\right\},
+ \label{eq:npt2d}
+\end{equation}
+where $P$ is the reduced two-dimensional pressure. After an accepted move
+the cell size is updated, and the grid is rebuilt if the cell width falls
+below the interaction range.
+
+\subsection{Interaction Models}
+\label{sec:algo_models}
+
+The code implements the following models, all in reduced Lennard-Jones
+units and with potentials truncated and shifted at a range
+\texttt{rangepp}$\,\sigma_{ij}$:
+\begin{itemize}
+ \item \texttt{HS}: hard disks, including non-additive mixtures.
+ \item \texttt{LJ}: truncated and shifted Lennard-Jones, with mixtures.
+ \item \texttt{TABLE}: isotropic tabulated pair potentials read from
+   LAMMPS-style tables, with the interaction range taken from the table
+   header.
+ \item \texttt{LJG}: Lennard-Jones-Gauss patchy particles with angular
+   patches.
+ \item \texttt{SSP}: the site-site model of Palaia and \v{S}ari\'{c}
+   \cite{palaia2022patchy}, in which a core of diameter $\sigma$ carries patches placed at fixed offsets from its center, with a repulsive WCA core and attractive cosine-squared patch-patch interaction.
+ \item \texttt{SB}: the pseudo-hard-sphere/continuous square-well patchy
+   model of Sanchez-Burgos \emph{et al.} \cite{sanchezburgos2021size}.
+\end{itemize}
+
+\paragraph{Planar and confined three-dimensional orientations}
+For \texttt{LJG}, \texttt{SSP} and \texttt{SB} there are two orientation
+modes. In the default planar mode each particle has a single
+orientation angle $\theta$ about the $z$ axis. The input keeps the four
+quaternion columns, $(\cos\frac{\theta}{2},0,0,\sin\frac{\theta}{2})$, the
+reader projects the quaternions and the patch vectors onto the plane, and
+rotation trials draw $\theta$ uniformly in $[-\texttt{omax},\texttt{omax}]$. In
+the confined three-dimensional mode (\texttt{orient\_3d}) the particles rotate
+freely, with full quaternions, and the pair interaction uses the full
+three-dimensional patch vectors, with the center separation restricted to
+the plane. The pair potential can then have nonzero $z$ components of the
+site separations. A rotation trial adds \texttt{omax} times an independent
+uniform unit quaternion to the current quaternion and normalizes the
+result, a symmetric proposal. Signed torsional
+modulation of \texttt{LJG} is available only in the confined
+three-dimensional mode, and the planar reader rejects torsions.
+
+\paragraph{Pressure}
+For continuous potentials the pressure is the molecular virial pressure,
+\begin{equation}
+ P=\rho k_BT+\frac{W}{2A},
+\end{equation}
+where $W$ is the sum of the pair virials, with the area form of the
+virial for site-site models, which keeps the patch offsets fixed under dilation. For hard
+disks the pressure is obtained from the contact value of the radial distribution
+function, $\beta P/\rho=1+2\eta\,g(\sigma^+)$ with
+$\eta=\pi\rho\sigma^2/4$. The distribution is computed in annular
+shells with the exact area normalization, and $g(\sigma^+)$ is extrapolated
+with an ordinary-least-squares polynomial fit (default: second order, 20 bins of width 0.0025$\sigma$). A
+log-linear fit used in an earlier version has a bias of about $-1/(2n)$ per bin that scales as
+$1/N$ ($-0.78\%$ at $N=576$ and $-0.17\%$ at $N=2304$), and the polynomial
+estimator removes it.
+
+\subsection{Aggregation Volume Bias Monte Carlo (AVBMC)}
+\label{sec:algo_avbmc}
+
+In dilute associating fluids ordinary displacements rarely bring a
+particle into the binding range of another one. AVBMC
+\cite{chen2000avbmc,chen2001avbmc} proposes to move a particle into
+(IN) or out of (OUT) the bonding region of a target particle. The
+planar version uses disk-shaped regions: for a chosen target $t$, the
+inside region is the minimum-image disk of radius $r_{\rm bind}$ (default
+$1.5\,\texttt{rangepp}$) and a trial position is drawn uniformly in
+it. For patchy particles a uniform planar angle (or, in the confined
+three-dimensional mode, a uniform orientation in SO(3)) is drawn
+in the trial.
+
+The target is selected with a fixed $50{:}50$ mixture of two kernels, a
+small-cluster kernel that favors particles in connected components of size
+$\ge2$ up to a crossover size, and a surface kernel that favors particles
+in larger components whose geometric asymmetry (the modulus of the mean of
+the unit $xy$ vectors to the neighbors) exceeds a threshold. Favored
+particles have weight 5, and every other eligible particle has unit weight, so that
+every proposal has a possible reverse. Connected components are computed
+with a planar DBSCAN with the clustering cutoff \texttt{rcl}. A move is IN with
+probability $p_{\rm in}$ and OUT otherwise. For the chosen target, the
+code counts the eligible particles $V_{\rm in}$ and $V_{\rm out}$ inside
+and outside the disk, performs $K$ Rosenbluth trials in the destination
+region (and the old state plus $K-1$ trials in the source region) and
+accepts with probabilities
+\begin{align}
+ \mathrm{IN:}\quad &\frac{1-p_{\rm in}}{p_{\rm in}}\,
+ \frac{V_{\rm in}}{V_{\rm out}}\,
+ \frac{T_Y(t)}{T_X(t)}\,\frac{S_{Y,{\rm out}}(j)}{S_{X,{\rm in}}(j)}\,
+ \frac{W_{\rm new}}{W_{\rm old}},\\
+ \mathrm{OUT:}\quad &\frac{p_{\rm in}}{1-p_{\rm in}}\,
+ \frac{V_{\rm out}}{V_{\rm in}}\,
+ \frac{T_Y(t)}{T_X(t)}\,\frac{S_{Y,{\rm in}}(j)}{S_{X,{\rm out}}(j)}\,
+ \frac{W_{\rm new}}{W_{\rm old}},
+\end{align}
+(each acceptance probability being the minimum of one and the expression), where $T_X(t)$ and $S_X(j)$ are the normalized target and source selection
+probabilities in the current state, $T_Y$ and $S_Y$ their values in the
+configuration after the trial, evaluated on the reverse graph, and $W$ is the
+Rosenbluth weight. Setting the geometric bias to zero gives
+uniform selection probabilities and the usual AVBMC-1 expressions. AVBMC
+attempts run every \texttt{ncluster} sweeps, independently of the
+cluster state, and the proposal graph is updated after every accepted
+move.
+
+\subsection{Virtual-Move Monte Carlo (VMMC)}
+\label{sec:algo_vmmc}
+
+Single-particle moves are inefficient in strongly associating systems:
+a particle bound to a cluster is almost always rejected when displaced
+alone, and clusters diffuse and rotate far more slowly than they
+should. VMMC \cite{whitelam2007avoiding}, in the corrected form of
+Whitelam \emph{et al.}\ \cite{whitelam2009role}, proposes rigid
+translations and rotations of groups of mutually interacting
+particles. It is available for \texttt{LJ}, \texttt{TABLE}, \texttt{LJG}
+and \texttt{SSP} in $NVT$ and $NpT$, and it complements the checkerboard sweep and AVBMC.
+
+\paragraph{Pseudocluster construction}
+A VMMC attempt selects a seed particle with uniform probability and a
+rigid map $\mathcal{T}$, either a translation by a vector drawn uniformly
+from a disk of radius $d_{\max}$ (\texttt{vmmc\_dmax}) or a rotation about
+the seed by an angle drawn uniformly from $[-\theta_{\max},\theta_{\max}]$
+(\texttt{vmmc\_rotmax}). Translation and rotation are chosen with
+probability $1/2$ each, and both widths are constants of the run. The
+rotation acts on the minimum-image displacements, and the same $z$-axis
+quaternion left-multiplies the orientation of every moved
+particle (also with \texttt{orient\_3d}, in which case the maps preserve the particle tilt, which is sampled by the ordinary quaternion
+trials or AVBMC). Rotations are restricted to a disk of radius half of the shortest edge
+of the box minus half the largest interaction range, which is invariant under the
+move and ensures that no pair in the moving group changes periodic image.
+
+The pseudocluster $C$ grows from the seed by \emph{virtual} moves. For
+each particle $i\in C$ and each interacting particle $j\notin C$ the
+energy change $\Delta u_{ij}$ obtained by moving only $i$ defines the
+forward link probability
+\begin{equation}
+ p_{ij}^{\rm f}=\max\left[0,\,1-e^{-\beta\Delta u_{ij}}\right].
+ \label{eq:vmmc_plink}
+\end{equation}
+Following Ref.~\cite{whitelam2009role} the recruitment is accepted with
+probability $\min(1,p^{\rm r}_{ij}/p^{\rm f}_{ij})$, where $p^{\rm r}_{ij}$ is
+the link probability of the reverse virtual move of the first particle from the
+state in which both particles have moved. A refused attempt is a
+\emph{frustrated} link, and the move is rejected if a frustrated link ends
+on a particle that is incorporated in $C$ (a link that crosses the boundary of the completed pseudocluster). Growth stops, and the move is rejected, when the
+pseudocluster reaches a size cap drawn independently of the
+configuration, with probability $n^{-\alpha}$ that the cap is at least $n$,
+where $\alpha=$\texttt{vmmc\_alpha} (default 1, the standard $\lceil1/\xi\rceil$
+cap with $\xi$ uniform in $(0,1)$, which gives a survival probability $1/n$
+to an otherwise eligible cluster of size $n$), or when it contains all
+particles. The same cap is applied to the reverse move. Pairs whose energy is exactly
+zero are treated as non-interacting, and any overlap rejects the move.
+
+\paragraph{Acceptance}
+After completion the particles in $C$ are moved rigidly. The acceptance
+probability is that of Eq.~(15) of Ref.~\cite{whitelam2009role},
+\begin{equation}
+ P_{\rm acc}=\min\left[1,\prod_{(k,l)\in\partial C}
+ \frac{q^{\rm r}_{kl}}{q^{\rm f}_{kl}}\right],
+ \label{eq:vmmc_acc}
+\end{equation}
+where the product runs over the pairs of a particle $k\in C$ and an outside
+particle $l\notin C$, and $q^{\rm f}_{kl}$ ($q^{\rm r}_{kl}$) is the
+probability that no link is formed in the forward (reverse) move. It is
+evaluated in logarithmic form. For a boundary pair that interacts before and
+after the move the factors cancel exactly, and only pairs that enter or
+leave the interaction range contribute.
+
+\paragraph{Implementation}
+VMMC runs on the CPU, because a pseudocluster is an irregular
+sequential object that does not map onto the conflict-free sublattice
+updates. Every \texttt{n\_vmmc} sweeps the host converts the
+configuration, builds a linked-cell list and performs
+\texttt{vmmc\_nmoves} attempts (by default $N$). If any attempt is
+accepted the checkerboard cells are repopulated and the GPU energy is
+recomputed. VMMC can be combined with AVBMC, which has its own schedule,
+and with $NpT$ area moves. With \texttt{Nmove}$=0$ the single-particle sweep is
+skipped and the run uses VMMC only. The host random number generator is
+seeded from the input \texttt{seed}. The log reports cumulative
+acceptance, mean and maximum attempted size, size-cutoff and frustrated
+rejections, host CPU time, and a final histogram of attempted and accepted
+sizes. With \texttt{Ecpu\_check} the incremental host energy is compared
+with the GPU energy after each rebuild.
+
+\subsection{Multicomponent Identity Swaps}
+\label{sec:algo_swaps}
+
+In dense multicomponent mixtures compositional relaxation is arrested
+because particles cannot exchange positions. An identity swap exchanges
+the species of two particles of different species while keeping their
+positions. The GPU kernels perform (i) intra-cell swaps, in which two
+particles of different species in the same active cell are chosen
+uniformly, and (ii) cross-cell swaps between two non-adjacent active cells.
+Since positions are unchanged, cell occupancies are invariant and the
+proposal ratio is one: for hard disks a swap is accepted if no overlap
+is created, and for continuous and patchy potentials with probability
+$\min(1,e^{-\beta\Delta U})$. With more than two species, a species pair is
+chosen uniformly at random for each attempt.
+
+\subsection{Hybrid Monte Carlo with LAMMPS}
+\label{sec:algo_hmc}
+
+The code can interleave MC sweeps with microcanonical trajectory
+segments generated by an embedded LAMMPS instance
+\cite{thompson2022lammps}, with the standard Hybrid Monte Carlo acceptance
+$\min\{1,\exp[-\beta(\mathcal{H}_\tau-\mathcal{H}_0)]\}$
+\cite{duane1987hybrid,mehlig1992hybrid}. In two dimensions this is
+available for the \texttt{TABLE} model with an NVE integrator,
+\texttt{dimension 2} and \texttt{fix enforce2d}, and two Maxwell velocity components. Rigid-body
+HMC for \texttt{SSP} is not supported in two dimensions and is rejected at
+start-up. The coordinates and velocities are passed to LAMMPS through its library interface
+(\texttt{scatter\_atoms}).
+
+\section{Software Description}
+\label{sec:software}
+
+\subsection{Program Structure}
+
+The source is organized in the same modules as the three-dimensional code:
+\texttt{Definitions.cuf} (precision, configuration, potential and cell
+structures), \texttt{Main.cuf} (MC loop and control),
+\texttt{InitializeCheckerboard.cuf} and \texttt{UpdateCheckerboard.cuf}
+(planar cell grid, rebuilt after area changes),
+\texttt{MCsweep\_Checkerboard.cuf}, \texttt{Subsweep\_Energy\_CUDA.cuf}
+(CUDA kernels for energies and moves), \texttt{Shift\_Cells.cuf} (random
+grid shifts), \texttt{Volume\_move.cuf} (area moves), \texttt{energy.cuf}
+and \texttt{CB\_system\_energy\_gpu.cuf} (CPU and GPU energies),
+\texttt{mod\_avbmc.cuf}, \texttt{mod\_clusters.cuf} (planar DBSCAN),
+\texttt{mod\_vmmc.cuf} (host VMMC with a linked-cell neighbor search),
+\texttt{lammps\_hmc\_wrapper.cuf} (HMC) and \texttt{netcdf\_trajectory.cuf}.
+The \texttt{make} targets build one binary per host CPU generation
+(\texttt{v3}, AVX2; \texttt{v4}, AVX-512), selected at run time by a
+launcher script.
+
+\subsection{Input and Output}
+
+The run is controlled by Fortran namelists (\texttt{\&Control\_Params},
+\texttt{\&MC\_Params}, \texttt{\&Potential\_Params},
+\texttt{\&Lammps\_Params}) in \texttt{datos.nml}, followed by the pair
+parameter matrices, and an initial configuration in LAMMPS data format with
+the $z$ coordinate of all atoms equal. Table~\ref{tab:nml_2d} lists the
+control variables that are specific to the planar version or to the
+sampling algorithms of this document. Outputs are
+\texttt{run-data.dat} (thermodynamic series), \texttt{trajectory.nc}
+(NetCDF), LAMMPS-style text, XYZ and dump trajectories,
+\texttt{data.restart} with \texttt{input-restart.nml} (restart), and
+\texttt{clusevol\_mc.dat} (cluster statistics). Three runnable examples,
+\texttt{HS2D}, \texttt{LJ2D} and \texttt{TABLE2D}, and a four-patch binary
+Palaia--\v{S}ari\'{c} example with plain, AVBMC, VMMC and combined inputs
+(\texttt{PALAIA2D\_VMMC}) are distributed with the code.
+
+\begin{table*}[t]
+\centering
+\caption{Selected input variables of the planar code.}
+\label{tab:nml_2d}
+\small
+\begin{tabular}{p{0.30\textwidth}p{0.14\textwidth}p{0.48\textwidth}}
+\hline
+Variable & Default & Meaning \\
+\hline
+\texttt{Nmove} & -- & Trial moves per particle in each sweep (0 skips the sweep, for VMMC-only runs) \\
+\texttt{npt}, \texttt{pres}, \texttt{Nvolf} & \texttt{.false.} & $NpT$ ensemble, reduced 2D pressure, sweeps between area proposals \\
+\texttt{iscale} & -- & 0, 1: square box with area proposals (\texttt{vmax(0)}); 2: independent $L_x$, $L_y$ \\
+\texttt{hmax}, \texttt{omax} & -- & Translation width; rotation width (radians in planar mode, quaternion amplitude in $0$--$0.5$ in \texttt{orient\_3d}) \\
+\texttt{orient\_3d} & \texttt{.false.} & Full 3D orientations of particles confined to the plane (\texttt{LJG}, \texttt{SSP}, \texttt{SB}) \\
+\texttt{ncluster}, \texttt{rcl}, \texttt{minPts} & 0, 1.8, 5 & Cluster analysis and AVBMC interval, clustering cutoff, DBSCAN core threshold \\
+\texttt{avbmc\_p\_in}, \texttt{avbmc\_k\_trials}, \texttt{avbmc\_rbind} & 0.5, 10, $1.5\,$\texttt{rangepp} & AVBMC IN probability, Rosenbluth trials, disk radius \\
+\texttt{vmmc} & \texttt{.false.} & Enable host VMMC \\
+\texttt{n\_vmmc} & 10 & Sweeps between VMMC batches \\
+\texttt{vmmc\_nmoves} & 0 & Attempts per batch (0: $N$) \\
+\texttt{vmmc\_dmax}, \texttt{vmmc\_rotmax} & 0.2, 0.3 & Translation disk radius; maximum rotation angle (rad) \\
+\texttt{vmmc\_alpha} & 1.0 & Exponent of the pseudocluster size cap, in $[0,1]$ \\
+\texttt{swap\_moves} & \texttt{.false.} & Identity swaps (two or more species) \\
+\hline
+\end{tabular}
+\end{table*}
+
+\section{Verification and Validation}
+\label{sec:verification}
+
+The acceptance tests are distributed with the code in \texttt{test\_cases/}.
+Uncertainties are one standard error from 20 contiguous blocks unless
+stated otherwise. Host tests link the production Fortran routines with
+the device uploads omitted. GPU tests run the production executable. A
+statistical comparison passes when the two estimates agree within the
+quoted multiple of the combined standard error.
+
+\subsection{Planar Topology and Input Reading}
+
+The planar checkerboard builder was checked on $4\times4$, $6\times6$,
+$6\times8$, $10\times12$ and $64\times64$ grids, including the
+rebuild after an area change. The tests verify that the eight
+neighbors of each cell are distinct and reciprocal, that the periodic
+displacement vectors are correct, that every cell belongs to exactly one
+parity set, that same-set swap pairs are disjoint, and that every particle
+belongs to exactly one cell. The cluster-row builder matched a
+brute-force $xy$ neighbor search even with deliberately nonzero stored $z$
+values. For a periodic AVBMC relocation the linked-cell energy change
+($35.48315895$) agrees with a full recomputation ($35.48315586$). The
+reader accepts planar data and restart files, applies the same $z$-bounds convention to
+standard and wide input bounds, and rejects an input with a $z$ spread of $0.01$ and a nonplanar input.
+
+\subsection{Lennard-Jones Fluid}
+
+For identical configurations of 2304 particles at $T^*=1.5$, the total
+energy of the host energy routine agrees with LAMMPS (2D, shifted potential, $2.5\sigma$ cutoff) to a
+relative error of $2.6\times10^{-8}$ at $\rho^*=0.3$ and $2.4\times10^{-7}$
+at $\rho^*=0.6$. For the equilibrium state at $\rho^*=0.3$,
+$T^*=1.5$, a multi-seed run of the GPU code gives
+$U/N=-0.67745(5)$ and $P=0.53344(32)$, against $-0.67813(77)$ and $0.53399(75)$ from
+LAMMPS MD ($0.9\sigma$ and $-0.7\sigma$). A shorter single-seed case had
+found the pressure $2.1$ standard errors above LAMMPS, which is within
+what the multi-seed test shows to be a fluctuation.
+
+\subsection{Hard Disks}
+
+Table~\ref{tab:hd} compares the production contact-pressure estimator
+applied to independent 256-particle Metropolis samples with the Henderson
+equation of state. The relative differences are $\le0.3\%$. For the
+GPU simulations the polynomial estimator agrees with the Kolafa--Rottner
+equation of state \cite{kolafa2006hd} within about one standard error for the
+cases tested (Sec.~\ref{sec:algo_models}), whereas the former log-linear
+fit was biased by $-0.78\%$ at $N=576$. An independent computation of
+$g(\sigma^+)$ in annuli gives $1.165(26)$, $1.782(17)$ and $3.123(20)$ at
+$\eta=0.1$, $0.3$ and $0.5$, and the relation $1+2\eta g(\sigma^+)$ agrees with the production
+estimator to $4.6\times10^{-9}$ on the same frames. An $NpT$ run at the pressure of
+$\eta=0.3$ gives $\rho\sigma^2=0.3826(4)$ against $0.3820$ from the equation of state ($0.15\%$).
+
+\begin{table}[t]
+\centering
+\caption{Compressibility factor $Z=\beta P/\rho$ of hard disks: production estimator on
+independent 256-particle samples and Henderson equation of state.}
+\label{tab:hd}
+\small
+\begin{tabular}{cccc}
+\hline
+$\eta$ & Production $Z$ & Henderson $Z$ & Rel.\ diff. \\
+\hline
+0.1 & 1.2331(51) & 1.236111 & 0.25\% \\
+0.3 & 2.0694(101) & 2.063776 & 0.27\% \\
+0.5 & 4.1226(204) & 4.125000 & 0.06\% \\
+\hline
+\end{tabular}
+\end{table}
+
+\subsection{Patchy Particles}
+
+For planar \texttt{SSP}, step-zero GPU and CPU energies of 100 particles with
+three or four patches agree with LAMMPS (\texttt{run 0}, rigid bodies) to a
+relative difference of about $4\times10^{-6}$ (the acceptance threshold is
+$10^{-5}$), and \texttt{LJG} agrees with an independent NumPy evaluation. The
+\texttt{SB} energy and virial, the geometry rejection, the quaternion
+projection and the molecular pressure (by finite differences under area
+scaling) are also checked. Four seeded two-particle NVT chains for
+\texttt{SSP} and \texttt{LJG} agree, within three standard errors, with
+deterministic radial and angular quadrature for the total energy, the
+mutual orientation and the alignment of the patches with the line of
+centers, which tests the $z$-rotation proposal and its detailed
+balance. For 256 rigid \texttt{SSP} particles at $\rho^*=0.4$, $T^*=1.25$ the
+code gives $U/N=-0.1240(5)$ and $P=0.9575(18)$, versus $-0.1239(7)$ and
+$0.9577(11)$ from 2D rigid-body LAMMPS MD.
+
+The confined three-dimensional mode (\texttt{orient\_3d}) is checked with a
+shared 100-particle fixture against the three-dimensional code
+(\texttt{SSP}, \texttt{LJG}, \texttt{SB}), against rigid-body LAMMPS and NumPy
+for static energies, the area derivative at fixed orientations and the
+torsion sign, with two-particle SO(3) quadrature
+based on Sobol sequences (requiring in addition a clear contrast with the
+$z$-rotation-only or torsion-free control), and with $NpT$, swap and AVBMC
+acceptance runs. The suite is included in the distribution; we do not
+reproduce its numbers here.
+
+\subsection{Virtual-Move Monte Carlo}
+\label{sec:verif_vmmc}
+
+The VMMC implementation was verified at two levels. Host tests compare the
+VMMC pair energies with the analytic two-particle value for the \texttt{SSP}
+WCA, flat-well and cosine-tail regions (with AA and BB controls), check
+restart and parameter validation, and compare the incrementally updated
+energy with an independent full recomputation, for \texttt{TABLE} and for
+confined three-dimensional \texttt{LJG} and \texttt{SSP}.
+
+The sampling tests check that VMMC does not alter the equilibrium
+distribution. On the GPU, VMMC-only, MC+VMMC and MC+AVBMC+VMMC were compared
+with plain MC for several systems, using the energy per particle, the
+pressure and histograms of cluster sizes, separations and \texttt{SSP}
+alignment, with a threshold of three combined standard errors. All
+comparisons passed for two-particle \texttt{SSP} (12 seeds, also against exact
+Boltzmann quadrature), three-particle \texttt{SSP}, a strongly bound
+four-particle Lennard-Jones system (pseudoclusters with more than two
+particles are about $1.1\%$ of the attempts, with about $6\times10^{4}$
+accepted), the same system with a tabulated shifted LJ potential
+(\texttt{TABLE}), and a 128-particle weakly bound \texttt{SSP} mixture. Not
+covered are tables with flat stretches of exactly zero energy inside the
+range and tables with very large energy steps, because pairs of
+exactly zero energy are considered non-interacting.
+The size cap exponent \texttt{vmmc\_alpha} reproduces the validated
+behavior for $\alpha=1$. For $\alpha=0.5$ and $0$ the strongly bound LJ
+system passes (three seeds, worst deviation $1.5$ combined standard errors) and a
+weak-binding case agrees in energy and pressure, but the comparison in
+dense strongly bound clusters is pending, and values $\alpha<1$ are
+experimental.
+
+\paragraph{Coalescence benchmark}
+Two matched seeds of an 800-particle binary \texttt{SSP}
+mixture (400 particles of each species, four patches, bond depth $8\,k_BT$) were run for
+500,000 sweeps on an NVIDIA H200 NVL GPU with plain MC, MC+AVBMC, MC+VMMC
+and MC+AVBMC+VMMC. Table~\ref{tab:vmmc_eff} reports the first sampled
+time at which the periodic bond graph contains a cluster that winds around the box
+or the largest component exceeds half the system. Neither plain MC nor
+MC+AVBMC coalesces within the run (largest fraction below $0.10$ at
+the end), whereas VMMC does in both seeds. The speed-ups are lower
+bounds of at least $1.8$ and $3.1$ in sweeps, and $1.6$ and $2.9$ in wall time, for the two seeds. The host
+VMMC time is 333--405 s per run, about $6$--$8\%$ of the wall time.
+
+\begin{table}[t]
+\centering
+\caption{First coalescence event (sweeps; seeds 1 / 2) and largest bond-component fraction at the end.}
+\label{tab:vmmc_eff}
+\small
+\begin{tabular}{lcc}
+\hline
+Mode & First event (sweeps) & Max.\ fraction \\
+\hline
+plain MC & none & 0.093 / 0.090 \\
+MC+AVBMC & none & 0.084 / 0.076 \\
+MC+VMMC & 276,000 / 159,800 & 0.965 / 0.938 \\
+MC+AVBMC+VMMC & 314,200 / 201,300 & 0.966 / 0.969 \\
+\hline
+\end{tabular}
+\end{table}
+
+\subsection{AVBMC, Identity Swaps and Hybrid Monte Carlo}
+
+For AVBMC, the host test of the production proposal routine drew 100,000
+positions inside and 100,000 outside a periodic disk of radius $1.5$. All of
+them were in the correct region at $z=0$, and the mean interior squared
+radius was $1.1271(21)$ against the uniform-disk value $1.125$ ($0.19\%$). The GPU
+tests compare Lennard-Jones at $\rho^*=0.25$, $T^*=1.0$ and \texttt{SSP} (three
+seeds with and without AVBMC, energy per particle within three combined
+standard errors) with AVBMC switched off and on, and require accepted IN
+and OUT moves. AVBMC is also part of the MC+AVBMC+VMMC mode of the VMMC
+sampling tests. Unlike in the case of VMMC, we have not performed an
+independent statistical test of the AVBMC detailed balance (for example, a
+comparison of cluster-size distributions at strong binding) for the planar code, and
+the evidence for it is this agreement of the on/off runs, the sampling
+tests, and the analytical construction of the acceptance rule.
+
+For identity swaps, the GPU test compares the energy per particle and the
+pressure of a binary Lennard-Jones fluid with swaps off and on, and checks
+the accepted swap counts and the conservation of the species counts. In the
+regression of release 1.1 the I/O, hard-disk, $g(r)$, AVBMC, HMC, swap and
+example cases passed on the GPU. We have not carried out an independent
+statistical study of the swaps in two dimensions beyond these checks.
+
+For HMC, the host test loaded a \texttt{TABLE} potential in LAMMPS with
+\texttt{dimension 2} and \texttt{fix enforce2d}. After 20 steps all 64
+particles had exactly zero $z$ position and $z$ velocity, and the kinetic
+energy was nonzero. The initial kinetic energy ($70.7$) is consistent with the
+two-dimensional Maxwell mean of $64$ and standard deviation of $8$, the
+Hamiltonian change of the trajectory was $+3.8\times10^{-4}$ (acceptance
+probability $0.9996$), and the code rejects rigid-body \texttt{SSP} HMC.
+
+\section{Conclusions}
+\label{sec:conclusions}
+
+We have documented \texttt{MCCB-gpu 2D}, a GPU checkerboard Monte Carlo
+code for two-dimensional fluids, with a four-sublattice, eight-neighbor
+decomposition, area-based $NpT$ sampling, hard-disk, Lennard-Jones, tabulated and patchy models with planar or confined three-dimensional
+orientations, and the AVBMC, VMMC, identity-swap and Hybrid Monte
+Carlo algorithms. The acceptance tests agree with LAMMPS, with exact
+two-particle quadrature, with the hard-disk equation of state, and, for VMMC, with plain Metropolis sampling. In a
+binary patchy benchmark VMMC coalesces clusters at least $1.8$--$3.1$ times
+earlier in sweeps than plain MC or AVBMC.
+
+The limits of the present release are the following. There are no
+two-dimensional scaling benchmarks, and the AVBMC and swap algorithms
+have not been verified by independent detailed-balance studies in the planar code. Torsional
+\texttt{LJG} is available only with \texttt{orient\_3d}. Rigid-body HMC
+for \texttt{SSP} is not supported. VMMC treats pairs of exactly zero energy as non-interacting,
+and the size-cap exponent \texttt{vmmc\_alpha}$<1$ is experimental. The
+code and the tests are distributed with the repository.
+
+\section*{Declaration of generative AI and AI-assisted technologies}
+
+The authors used AI-assisted tools (Anthropic Claude and OpenAI Codex) for
+porting the code from the three-dimensional version, for writing
+parts of the test drivers and documentation, and for preparing this
+document. The generated code was reviewed by the authors and checked with
+the tests described in Sec.~\ref{sec:verification}. The authors reviewed the manuscript and
+take full responsibility for its content.
+
+\section*{Declaration of Competing Interest}
+The authors declare that they have no known competing financial
+interests or personal relationships that could have appeared to
+influence the work reported in this paper.
+
+\section*{Acknowledgements}
+This work was supported by the Spanish Ministry of Science, Innovation
+and Universities (MICIU/AEI/10.13039/501100011033) and by ``ERDF A way
+of making Europe'' through Grant PID2023-151751NB-I00. Computational
+resources were provided by the high-performance computing clusters at
+the Instituto de Qu{\'{i}}mica F{\'{i}}sica Blas Cabrera (IQF-CSIC).
+
+
+\begin{thebibliography}{10}
+\expandafter\ifx\csname url\endcsname\relax
+  \def\url#1{\texttt{#1}}\fi
+\expandafter\ifx\csname urlprefix\endcsname\relax\def\urlprefix{URL }\fi
+\expandafter\ifx\csname href\endcsname\relax
+  \def\href#1#2{#2} \def\path#1{#1}\fi
+
+\bibitem{thompson2022lammps}
+A.~P. Thompson, H.~M. Aktulga, R.~Berger, D.~S. Bolintineanu, W.~M. Brown,
+  P.~S. Crozier, P.~J. in~'t Veld, A.~Kohlmeyer, S.~G. Moore, T.~D. Nguyen,
+  R.~Shan, M.~J. Stevens, J.~Tranchida, C.~Trott, S.~J. Plimpton, {LAMMPS} - a
+  flexible simulation tool for particle-based materials modeling at the atomic,
+  meso, and continuum scales, Comput. Phys. Commun. 271 (2022) 108171.
+\newblock \href {https://doi.org/10.1016/j.cpc.2021.108171}
+  {\path{doi:10.1016/j.cpc.2021.108171}}.
+
+\bibitem{frenkel2001understanding}
+D.~Frenkel, B.~Smit, Understanding Molecular Simulation: From Algorithms to
+  Applications, 2nd Edition, Academic Press, San Diego, 2001.
+
+\bibitem{allen2017computer}
+M.~P. Allen, D.~J. Tildesley, Computer Simulation of Liquids, 2nd Edition,
+  Oxford University Press, Oxford, 2017.
+
+\bibitem{bianchi2006phase}
+E.~Bianchi, J.~Largo, P.~Tartaglia, E.~Zaccarelli, F.~Sciortino, Phase diagram
+  of patchy colloids: towards empty liquids, Phys. Rev. Lett. 97~(16) (2006)
+  168301.
+\newblock \href {https://doi.org/10.1103/PhysRevLett.97.168301}
+  {\path{doi:10.1103/PhysRevLett.97.168301}}.
+
+\bibitem{sciortino2007patchy}
+F.~Sciortino, E.~Bianchi, J.~F. Douglas, P.~Tartaglia, Self-assembly of patchy
+  particles into polymer networks: A molecular dynamics study, J. Chem. Phys.
+  126~(19) (2007) 194903.
+\newblock \href {https://doi.org/10.1063/1.2730797}
+  {\path{doi:10.1063/1.2730797}}.
+
+\bibitem{Noya21}
+E.~G. Noya, C.~K. Wong, P.~Llombart, J.~P.~K. Doye, How to design an
+  icosahedral quasicrystal through directional bonding, Nature 596 (2022)
+  367--371.
+
+\bibitem{palaia2022patchy}
+I.~Palaia, A.~{\v{S}}ari{\'{c}}, Controlling cluster size in {2D}
+  phase-separating binary mixtures with specific interactions, J. Chem. Phys.
+  156~(19) (2022) 194902.
+\newblock \href {https://doi.org/10.1063/5.0087769}
+  {\path{doi:10.1063/5.0087769}}.
+
+\bibitem{ninarello2017models}
+A.~Ninarello, L.~Berthier, D.~Coslovich, Models and algorithms for the next
+  generation of glass transition studies, Phys. Rev. X 7~(2) (2017) 021039.
+\newblock \href {https://doi.org/10.1103/PhysRevX.7.021039}
+  {\path{doi:10.1103/PhysRevX.7.021039}}.
+
+\bibitem{anderson2013checkerboard}
+J.~A. Anderson, E.~Jankowski, T.~L. Grubb, M.~Engel, S.~C. Glotzer, Massively
+  parallel {Monte Carlo} for many-particle simulations on {GPUs}, J. Comput.
+  Phys. 254 (2013) 27--38.
+\newblock \href {https://doi.org/10.1016/j.jcp.2013.07.023}
+  {\path{doi:10.1016/j.jcp.2013.07.023}}.
+
+\bibitem{MC-GPU}
+E.~G. Noya, {GPU parallel Monte Carlo code for patchy particles}, Available at:
+  \url{https://github.com/evanoya/MC_GPU} (2021).
+
+\bibitem{whitelam2009role}
+S.~Whitelam, E.~H. Feng, M.~F. Hagan, P.~L. Geissler, The role of collective
+  motion in examples of coarsening and self-assembly, Soft Matter 5~(6) (2009)
+  1251--1262.
+\newblock \href {https://doi.org/10.1039/b810031d}
+  {\path{doi:10.1039/b810031d}}.
+
+\bibitem{whitelam2007avoiding}
+S.~Whitelam, P.~L. Geissler, Avoiding unphysical kinetic traps in {Monte Carlo}
+  simulations of strongly attractive particles, J. Chem. Phys. 127~(15) (2007)
+  154101.
+\newblock \href {https://doi.org/10.1063/1.2790421}
+  {\path{doi:10.1063/1.2790421}}.
+
+\bibitem{rovigatti2018simulate}
+L.~Rovigatti, J.~Russo, F.~Romano, How to simulate patchy particles, Eur. Phys.
+  J. E 41~(5) (2018) 59.
+\newblock \href {https://doi.org/10.1140/epje/i2018-11667-x}
+  {\path{doi:10.1140/epje/i2018-11667-x}}.
+
+\bibitem{preis2009gpu}
+T.~Preis, P.~Virnau, W.~Paul, J.~J. Schneider, {GPU} accelerated {Monte Carlo}
+  simulation of the 2d and 3d {Ising} model, J. Comput. Phys. 228~(12) (2009)
+  4468--4477.
+\newblock \href {https://doi.org/10.1016/j.jcp.2009.03.018}
+  {\path{doi:10.1016/j.jcp.2009.03.018}}.
+
+\bibitem{sanchezburgos2021size}
+I.~Sanchez-Burgos, J.~A. Joseph, R.~Collepardo-Guevara, J.~R. Espinosa, Size
+  conservation emerges spontaneously in biomolecular condensates formed by
+  scaffolds and surfactant clients, Sci. Rep. 11~(1) (2021) 15241.
+\newblock \href {https://doi.org/10.1038/s41598-021-94309-y}
+  {\path{doi:10.1038/s41598-021-94309-y}}.
+
+\bibitem{chen2000avbmc}
+B.~Chen, J.~I. Siepmann, A novel {Monte Carlo} algorithm for simulating
+  strongly associating fluids: Applications to water, hydrogen fluoride, and
+  acetic acid, J. Phys. Chem. B 104~(36) (2000) 8725--8734.
+\newblock \href {https://doi.org/10.1021/jp001952u}
+  {\path{doi:10.1021/jp001952u}}.
+
+\bibitem{chen2001avbmc}
+B.~Chen, J.~I. Siepmann, K.~J. Oh, M.~L. Klein, Aggregation-volume-bias {Monte
+  Carlo} simulations of vapor-liquid nucleation barriers for
+  {Lennard-Jonesium}, J. Chem. Phys. 115~(23) (2001) 10903--10913.
+\newblock \href {https://doi.org/10.1063/1.1417536}
+  {\path{doi:10.1063/1.1417536}}.
+
+\bibitem{Noya25}
+E.~G. Noya, J.~P.~K. Doye, A one-component patchy-particle icosahedral
+  quasicrystal, ACS Nano 19 (2025) 13714--13722.
+
+\bibitem{Kowaguchi25}
+A.~Kowaguchi, S.~Mehta, J.~P.~K. Doye, E.~G. Noya, A patchy-particle
+  three-dimensional octagonal quasicrystal, J. Chem. Phys. 163 (2025) 244904.
+
+\bibitem{MacDowell26}
+L.~G. MacDowell, E.~G. Noya, Sedimentation equilibrium and gravity dependent
+  stiffness coefficients of colloidal hard-spheres, Soft Matter (submitted,
+  arXiv preprint arXiv:2607.06510/) (2026).
+
+\bibitem{duane1987hybrid}
+S.~Duane, A.~D. Kennedy, B.~J. Pendleton, D.~Roweth, Hybrid {Monte Carlo},
+  Phys. Lett. B 195~(2) (1987) 216--222.
+\newblock \href {https://doi.org/10.1016/0370-2693(87)91197-X}
+  {\path{doi:10.1016/0370-2693(87)91197-X}}.
+
+\bibitem{mehlig1992hybrid}
+B.~Mehlig, D.~W. Heermann, B.~M. Forrest, Hybrid {Monte Carlo} method for
+  condensed-matter systems, Phys. Rev. B 45~(1) (1992) 679--685.
+\newblock \href {https://doi.org/10.1103/PhysRevB.45.679}
+  {\path{doi:10.1103/PhysRevB.45.679}}.
+
+\bibitem{kolafa2006hd}
+J.~Kolafa, M.~Rottner, Simulation-based equation of state of the hard disk
+  fluid and prediction of higher-order virial coefficients, Mol. Phys. 104
+  (22--24) (2006) 3435--3441.
+\newblock \href {https://doi.org/10.1080/00268970600967963}
+  {\path{doi:10.1080/00268970600967963}}.
+
+\end{thebibliography}
+
+\end{document}
