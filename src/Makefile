@@ -37,7 +37,7 @@ endif
 FC ?= nvfortran
 BINDIR = ../bin
 BUILDDIR = build/$(ARCH)
-OBJNAMES = Definitions.o potential_functions.o Read_input_data_nml.o Tools.o \
+OBJNAMES = Definitions.o mod_longrange.o potential_functions.o Read_input_data_nml.o Tools.o \
            Subsweep_Energy_CUDA.o InitializeCheckerboard.o MCsweep_Checkerboard.o \
            Shift_Cells.o CB_system_energy_gpu.o energy.o Volume_move.o \
            UpdateCheckerboard.o netcdf_trajectory.o mod_avbmc.o mod_vmmc.o mod_clusters.o \
@@ -117,7 +117,8 @@ $(BUILDDIR)/lammps.o: $(LAMMPSINC)/lammps.f90 | $(BUILDDIR)
 $(BUILDDIR)/potential_functions.o: $(BUILDDIR)/Definitions.o
 $(BUILDDIR)/Subsweep_Energy_CUDA.o: $(BUILDDIR)/Definitions.o $(BUILDDIR)/potential_functions.o
 $(BUILDDIR)/Tools.o: $(BUILDDIR)/Definitions.o $(BUILDDIR)/potential_functions.o
-$(BUILDDIR)/Read_input_data_nml.o: $(BUILDDIR)/Definitions.o $(BUILDDIR)/Tools.o
+$(BUILDDIR)/mod_longrange.o: $(BUILDDIR)/Definitions.o
+$(BUILDDIR)/Read_input_data_nml.o: $(BUILDDIR)/Definitions.o $(BUILDDIR)/Tools.o $(BUILDDIR)/mod_longrange.o
 $(BUILDDIR)/InitializeCheckerboard.o $(BUILDDIR)/MCsweep_Checkerboard.o: $(BUILDDIR)/Definitions.o $(BUILDDIR)/Subsweep_Energy_CUDA.o $(BUILDDIR)/Tools.o
 $(BUILDDIR)/Shift_Cells.o $(BUILDDIR)/CB_system_energy_gpu.o $(BUILDDIR)/UpdateCheckerboard.o: $(BUILDDIR)/Definitions.o $(BUILDDIR)/Subsweep_Energy_CUDA.o
 $(BUILDDIR)/energy.o: $(BUILDDIR)/Definitions.o $(BUILDDIR)/potential_functions.o $(BUILDDIR)/Tools.o

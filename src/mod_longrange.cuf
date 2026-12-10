@@ -1,0 +1,219 @@
+! Shifted Yukawa between selected particle centres in a periodic xy plane.
+Module mod_longrange
+   Use set_precision, Only: wp, dkind
+   Use configuration, Only: ndim, ndim_phys
+   Use cudafor
+   Use, Intrinsic :: ieee_arithmetic, Only: ieee_is_finite
+   Implicit None
+   Private
+
+   Logical, Public :: long_range = .False., lr_check = .False.
+   Character(len=16), Public :: lr_mode = 'correct'
+   Integer, Public :: n_block = 1, lr_subsweeps = 0, yuk_types(10) = -1
+   Real(dkind), Public :: yuk_A = 0.0_dkind, yuk_kappa = 0.0_dkind, yuk_rc = 6.0_dkind
+   Namelist /LongRange_Params/ long_range, lr_mode, n_block, lr_subsweeps, yuk_A, yuk_kappa, yuk_rc, yuk_types, lr_check
+   Public :: LongRange_Params, lr_selected, lr_validate, lr_energy_host, lr_energy_gpu
+   Public :: lr_accept, lr_report
+
+   Integer, Parameter :: threads = 128
+   Integer(8) :: blocks = 0, accepted = 0
+   Real(dkind) :: mean_du = 0.0_dkind, m2_du = 0.0_dkind, sum_probability = 0.0_dkind
+   Real(dkind) :: mean_reduced = 0.0_dkind, m2_reduced = 0.0_dkind
+
+Contains
+
+   Logical Function lr_selected(species)
+      Integer, Intent(In) :: species
+      lr_selected = All(yuk_types == -1) .Or. Any(yuk_types == species)
+   End Function lr_selected
+
+   Subroutine lr_validate(ntypes, box)
+      Integer, Intent(In) :: ntypes
+      Real(wp), Intent(In) :: box(ndim_phys)
+      If (.Not. Any(lr_subsweeps == [0,1,2,4])) Error Stop 'LongRange_Params: lr_subsweeps must be 0, 1, 2, or 4'
+      If (lr_subsweeps == 0 .Or. yuk_A == 0.0_dkind) Then
+         If (n_block < 1) Error Stop 'LongRange_Params: n_block must be positive'
+      End If
+      If (lr_mode /= 'correct' .And. lr_mode /= 'measure') Error Stop 'LongRange_Params: use correct or measure'
+      If (Any(yuk_types < -1) .Or. Any(yuk_types >= ntypes)) Error Stop 'LongRange_Params: invalid 0-based species'
+      If (.Not. All(ieee_is_finite([yuk_A, yuk_kappa, yuk_rc]))) Error Stop 'LongRange_Params: non-finite Yukawa parameter'
+      If (yuk_kappa < 0.0_dkind .Or. yuk_rc <= 0.0_dkind) Error Stop 'LongRange_Params: need kappa >= 0 and rc > 0'
+      If (yuk_A /= 0.0_dkind .And. yuk_rc > 0.5_dkind*Minval(box)) &
+         Error Stop 'LongRange_Params: yuk_rc exceeds half the shortest xy edge'
+   End Subroutine lr_validate
+
+   Subroutine selected_positions(r, species, xy, n)
+      Real(wp), Intent(In) :: r(0:)
+      Integer, Intent(In) :: species(0:)
+      Real(dkind), Intent(Out) :: xy(ndim_phys,Size(species))
+      Integer, Intent(Out) :: n
+      Integer :: i
+      n = 0
+      Do i = 0, Size(species)-1
+         If (.Not. lr_selected(species(i))) Cycle
+         n = n+1
+         xy(:,n) = Real(r(ndim*i:ndim*i+ndim_phys-1), dkind)
+      End Do
+   End Subroutine selected_positions
+
+   Real(dkind) Function lr_energy_host(r, species, box, temp, virial) Result(energy)
+      Real(wp), Intent(In) :: r(0:), box(ndim_phys), temp
+      Integer, Intent(In) :: species(0:)
+      Real(dkind), Intent(Out), Optional :: virial
+      Real(dkind) :: xy(ndim_phys,Size(species)), dx(ndim_phys), rsq, distance, shift, screened
+      Real(dkind) :: e_row, w_row, w
+      Integer :: n, i, j
+
+      energy = 0.0_dkind
+      If (Present(virial)) virial = 0.0_dkind
+      If (yuk_A == 0.0_dkind) Return
+      Call selected_positions(r, species, xy, n)
+      shift = Exp(-yuk_kappa*yuk_rc)/yuk_rc
+      w = 0.0_dkind
+      Do i = 1, n-1
+         e_row = 0.0_dkind
+         w_row = 0.0_dkind
+         Do j = i+1, n
+            dx = xy(:,i)-xy(:,j)
+            dx = (dx-Anint(dx))*Real(box,dkind)
+            rsq = Sum(dx*dx)
+            If (rsq >= yuk_rc*yuk_rc) Cycle
+            distance = Sqrt(rsq)
+            screened = Exp(-yuk_kappa*distance)/distance
+            e_row = e_row + (screened-shift)
+            If (Present(virial)) w_row = w_row + screened*(1.0_dkind+yuk_kappa*distance)
+         End Do
+         energy = energy + e_row
+         w = w + w_row
+      End Do
+      energy = (yuk_A*Real(temp,dkind))*energy
+      If (Present(virial)) virial = (yuk_A*Real(temp,dkind))*w
+   End Function lr_energy_host
+
+   ! Each thread sums one row of the upper triangle. The host adds rows in
+   ! index order, with no atomics and a reproducible double-precision reduction.
+   Attributes(global) Subroutine yukawa_rows(n, xy, box, kappa, rc2, shift, rows, with_virial)
+      Integer, Value :: n
+      Real(dkind), Device, Intent(In) :: xy(ndim_phys,n), box(ndim_phys)
+      Real(dkind), Value :: kappa, rc2, shift
+      Logical, Value :: with_virial
+      Real(dkind), Device, Intent(Out) :: rows(2,n)
+      Real(dkind) :: dx, dy, rsq, distance, screened, e, w
+      Integer :: i, j
+
+      i = (blockIdx%x-1)*blockDim%x+threadIdx%x
+      If (i > n) Return
+      e = 0.0_dkind
+      w = 0.0_dkind
+      Do j = i+1, n
+         dx = xy(1,i)-xy(1,j)
+         dy = xy(2,i)-xy(2,j)
+         dx = (dx-Anint(dx))*box(1)
+         dy = (dy-Anint(dy))*box(2)
+         rsq = dx*dx+dy*dy
+         If (rsq >= rc2) Cycle
+         distance = Sqrt(rsq)
+         screened = Exp(-kappa*distance)/distance
+         e = e + (screened-shift)
+         If (with_virial) w = w + screened*(1.0_dkind+kappa*distance)
+      End Do
+      rows(1,i) = e
+      rows(2,i) = w
+   End Subroutine yukawa_rows
+
+   Subroutine lr_energy_gpu(r, species, box, temp, energy, virial)
+      Real(wp), Intent(In) :: r(0:), box(ndim_phys), temp
+      Integer, Intent(In) :: species(0:)
+      Real(dkind), Intent(Out) :: energy
+      Real(dkind), Intent(Out), Optional :: virial
+      Real(dkind) :: xy(ndim_phys,Size(species)), rows(2,Size(species)), shift, amplitude, host_energy, host_virial
+      Real(dkind), Device, Allocatable :: xy_dev(:,:), rows_dev(:,:)
+      Real(dkind), Device :: box_dev(ndim_phys)
+      Integer :: n, status
+
+      energy = 0.0_dkind
+      If (Present(virial)) virial = 0.0_dkind
+      If (yuk_A == 0.0_dkind) Return
+      Call selected_positions(r, species, xy, n)
+      If (n < 2) Return
+
+      Allocate(xy_dev(ndim_phys,n), rows_dev(2,n))
+      xy_dev = xy(:,:n)
+      box_dev = Real(box,dkind)
+      shift = Exp(-yuk_kappa*yuk_rc)/yuk_rc
+      Call yukawa_rows<<<(n+threads-1)/threads,threads>>>(n, xy_dev, box_dev, yuk_kappa, yuk_rc*yuk_rc, &
+                                                       shift, rows_dev, Present(virial))
+      status = cudaGetLastError()
+      If (status == cudaSuccess) status = cudaDeviceSynchronize()
+      If (status /= cudaSuccess) Then
+         Write(*,'(2A)') 'Yukawa CUDA error: ', cudaGetErrorString(status)
+         Error Stop 1
+      End If
+      rows(:,:n) = rows_dev
+      amplitude = yuk_A*Real(temp,dkind)
+      energy = amplitude*Sum(rows(1,:n))
+      If (Present(virial)) Then
+         virial = amplitude*Sum(rows(2,:n))
+         If (.Not. ieee_is_finite(virial)) Error Stop 'Non-finite Yukawa virial'
+      End If
+      If (.Not. ieee_is_finite(energy)) Error Stop 'Non-finite Yukawa energy'
+      If (lr_check) Then
+         If (Present(virial)) Then
+            host_energy = lr_energy_host(r, species, box, temp, host_virial)
+            If (Abs(virial-host_virial) > 1.0e-12_dkind*Max(Tiny(host_virial),Abs(host_virial))) &
+               Error Stop 'Yukawa host/GPU virial mismatch'
+         Else
+            host_energy = lr_energy_host(r, species, box, temp)
+         End If
+         Write(*,'(A,3ES24.15)') ' LR check host GPU difference ', host_energy, energy, energy-host_energy
+         If (Abs(energy-host_energy) > 1.0e-12_dkind*Max(Tiny(host_energy),Abs(host_energy))) &
+            Error Stop 'Yukawa host/GPU energy mismatch'
+      End If
+   End Subroutine lr_energy_gpu
+
+   Logical Function lr_accept(du, temp) Result(take)
+      Real(dkind), Intent(In) :: du
+      Real(wp), Intent(In) :: temp
+      Real(dkind) :: u, probability, reduced, delta
+
+      reduced = du/Real(temp,dkind)
+      probability = Exp(-Max(0.0_dkind, reduced))
+      take = .True.
+      If (du > 0.0_dkind .And. lr_mode == 'correct') Then
+         Call Random_number(u)
+         take = probability > u
+      End If
+
+      blocks = blocks+1
+      If (take) accepted = accepted+1
+      delta = du-mean_du
+      mean_du = mean_du+delta/Real(blocks,dkind)
+      m2_du = m2_du+delta*(du-mean_du)
+      delta = reduced-mean_reduced
+      mean_reduced = mean_reduced+delta/Real(blocks,dkind)
+      m2_reduced = m2_reduced+delta*(reduced-mean_reduced)
+      sum_probability = sum_probability+probability
+      If (lr_mode == 'measure') Write(*,'(A,I0,2(A,ES24.15))') ' LR proposal ', blocks, ' dU=', du, ' beta_dU=', reduced
+   End Function lr_accept
+
+   Subroutine lr_report(step, final)
+      Integer, Intent(In) :: step
+      Logical, Optional, Intent(In) :: final
+      Real(dkind) :: variance, variance_reduced
+      Character(len=14) :: heading
+      Character(len=24) :: block_definition
+      heading = ' LR step'
+      If (Present(final)) Then
+         If (final) heading = ' LR final step'
+      End If
+      variance = m2_du/Real(Max(1_8,blocks-1),dkind)
+      variance_reduced = m2_reduced/Real(Max(1_8,blocks-1),dkind)
+      block_definition = ''
+      If (long_range .And. yuk_A /= 0.0_dkind .And. lr_subsweeps > 0) &
+         Write(block_definition,'(A,I0,A)') ' block=', lr_subsweeps, ' sub-sweeps'
+      Write(*,'(A,A,I0,2(A,I0),6(A,ES15.7),A)') Trim(heading), '=', step, ' blocks=', blocks, ' accepted=', accepted, &
+         ' rate=', Real(accepted,dkind)/Real(Max(1_8,blocks),dkind), ' mean_dU=', mean_du, &
+         ' var_dU=', variance, ' sd_dU=', Sqrt(variance), ' gaussian=', Exp(-0.5_dkind*variance_reduced), &
+         ' mean_Metropolis=', sum_probability/Real(Max(1_8,blocks),dkind), Trim(block_definition)
+   End Subroutine lr_report
+End Module mod_longrange

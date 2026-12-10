@@ -1,0 +1,119 @@
+Program test_yukawa
+   Use set_precision
+   Use configuration, Only: ndim, ndim_phys
+   Use mod_longrange
+   Implicit None
+
+   Character(len=16) :: mode
+   Real(wp) :: box(ndim_phys), r(0:ndim*3200-1)
+   Integer :: species(0:3199), i, nseed
+   Integer, Allocatable :: seed0(:), seed1(:)
+   Real(dkind) :: host, gpu, expected, host_w, gpu_w, expected_w, relative_u, relative_w
+   Logical :: accept
+
+   Call Get_command_argument(1,mode)
+   If (mode == 'trajectory') Then
+      Call trajectory_yukawa()
+      Stop
+   End If
+
+   box = [16.0_wp, 12.0_wp]
+   yuk_A = 2.1295_dkind
+   yuk_kappa = 0.05612_dkind
+   yuk_rc = 6.0_dkind
+   yuk_types(1) = 0
+   ! The two horizontal selected pairs cross the x boundary at r=1.
+   ! The vertical pairs sit exactly at rc; the nearby species 1 is excluded.
+   ! Deliberately varying stored z detects any accidental z dependence.
+   r(:14) = [0.984375_wp, 0.25_wp, 0.25_wp, 0.046875_wp, 0.25_wp, 0.75_wp, &
+             0.046875_wp, 0.25_wp, 0.3125_wp, 0.984375_wp, 0.75_wp, 0.5_wp, &
+             0.046875_wp, 0.75_wp, 0.125_wp]
+   species(:4) = [0,0,1,0,0]
+   expected = 2*yuk_A*0.25_dkind*(Exp(-yuk_kappa)-Exp(-yuk_kappa*yuk_rc)/yuk_rc)
+   expected_w = 2*yuk_A*0.25_dkind*Exp(-yuk_kappa)*(1.0_dkind+yuk_kappa)
+   host = lr_energy_host(r(:14),species(:4),box,0.25_wp,host_w)
+   If (Abs(expected-host) > 1.0e-14_dkind) Error Stop 'host minimum-image/species/cutoff check failed'
+   If (Abs(expected_w-host_w) > 1.0e-14_dkind) Error Stop 'host virial check failed'
+   Write(*,'(A,2ES24.15)') ' Host test energy expected actual ', expected, host
+   Write(*,'(A,2ES24.15)') ' Host test virial expected actual ', expected_w, host_w
+
+   ! Test a y-boundary pair in a rectangular box independently.
+   r(:5) = [0.25_wp, 0.984375_wp, 0.25_wp, 0.25_wp, 0.046875_wp, 0.75_wp]
+   box = [12.0_wp, 16.0_wp]
+   host = lr_energy_host(r(:5),species(:1),box,0.25_wp,host_w)
+   If (Abs(expected/2-host) > 1.0e-14_dkind .Or. Abs(expected_w/2-host_w) > 1.0e-14_dkind) &
+      Error Stop 'host y minimum-image check failed'
+   Write(*,'(A,2ES24.15)') ' Host y-image energy virial ', host, host_w
+
+   Call Random_seed(size=nseed)
+   Allocate(seed0(nseed), seed1(nseed))
+   seed0 = 47671
+   Call Random_seed(put=seed0)
+   accept = lr_accept(0.0_dkind,0.25_wp)
+   If (.Not. accept) Error Stop 'zero delta rejected'
+   accept = lr_accept(-1.0_dkind,0.25_wp)
+   If (.Not. accept) Error Stop 'downhill delta rejected'
+   lr_mode = 'measure'
+   accept = lr_accept(1.0_dkind,0.25_wp)
+   If (.Not. accept) Error Stop 'measure mode rejected'
+   Call Random_seed(get=seed1)
+   If (Any(seed1 /= seed0)) Error Stop 'zero, downhill or measure consumed random numbers'
+   lr_mode = 'correct'
+   accept = lr_accept(1.0e6_dkind,0.25_wp)
+   If (accept) Error Stop 'vanishing Metropolis probability accepted'
+   Call Random_seed(get=seed1)
+   If (All(seed1 == seed0)) Error Stop 'uphill test did not consume a draw'
+   Write(*,'(A)') ' Host acceptance and RNG checks passed'
+
+   If (mode == 'gpu') Then
+      Call Random_number(r)
+      Do i = 0, Size(species)-1
+         species(i) = Mod(i,3)
+      End Do
+      box = [27.0_wp, 26.0_wp]
+      host = lr_energy_host(r, species, box, 0.154_wp, host_w)
+      Call lr_energy_gpu(r, species, box, 0.154_wp, gpu, gpu_w)
+      relative_u = Abs(gpu-host)/Abs(host)
+      relative_w = Abs(gpu_w-host_w)/Abs(host_w)
+      Write(*,'(A,3ES24.15)') ' GPU energy host device relative error ', host, gpu, relative_u
+      Write(*,'(A,3ES24.15)') ' GPU virial host device relative error ', host_w, gpu_w, relative_w
+      If (.Not. (Max(relative_u, relative_w) <= 1.0e-12_dkind)) Error Stop 'host/GPU mismatch'
+   End If
+
+Contains
+
+   Subroutine trajectory_yukawa()
+      Integer :: n, step, atom, molecule, kind, i, status
+      Integer, Allocatable :: types(:)
+      Real(wp), Allocatable :: positions(:)
+      Real(wp) :: dims(3), origin(3), xyz(3), upper
+      Character(len=256) :: line
+
+      yuk_A = 0.15_dkind
+      yuk_kappa = 1.0_dkind
+      yuk_rc = 2.5_dkind
+      Open(15, file='trajectory.lammpstrj', status='old')
+      Do
+         Read(15,'(A)',IOSTAT=status) line
+         If (status < 0) Exit
+         If (status /= 0 .Or. line /= 'ITEM: TIMESTEP') Error Stop 'invalid dump'
+         Read(15,*) step
+         Read(15,'(A)') line
+         Read(15,*) n
+         If (.Not. Allocated(positions)) Allocate(positions(ndim*n),types(n))
+         Read(15,'(A)') line
+         Do i = 1, 3
+            Read(15,*) origin(i), upper
+            dims(i) = upper-origin(i)
+         End Do
+         Read(15,'(A)') line
+         Do i = 1, n
+            Read(15,*) atom, molecule, kind, xyz
+            types(atom) = kind-1
+            positions(ndim*(atom-1)+1:ndim*atom) = (xyz-origin)/dims
+         End Do
+         Write(*,'(I0,1X,ES24.15)') step, lr_energy_host(positions,types,dims(1:ndim_phys),1.0_wp)/n
+      End Do
+      Close(15)
+   End Subroutine trajectory_yukawa
+End Program test_yukawa

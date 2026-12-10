@@ -1,0 +1,15 @@
+&Control_Params
+  istep_ini=0, istep_fin=40000, Neq=10000, Nmove=12,
+  Nsave=100, Ndump=100, Nrestart=50000, data_file='data.atoms',
+  Npart_types=1, traj_format='plain', Ecpu_check=.false.
+/
+&MC_Params
+  hmax=0.035, temp0=1.0, temp1=1.0, displ_update=.false., seed=82711
+/
+&Potential_Params
+  model='TABLE', rangepp=1.122462048, table_file_mc='wca'
+/
+--- LJ SIGMA MATRIX ---
+ 1.000
+--- LJ EPSILON MATRIX ---
+ 1.000

@@ -1,0 +1,4 @@
+&LongRange_Params
+  long_range=.true., lr_mode='correct', n_block=5, lr_subsweeps=0,
+  yuk_A=0.15, yuk_kappa=1.0, yuk_rc=2.5
+/

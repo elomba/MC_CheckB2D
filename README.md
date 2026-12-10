@@ -423,6 +423,55 @@ Internal LAMMPS molecular dynamics parameters can be optionally configured via t
 ```
 All parameters are optional and have hard-coded defaults. In restart checkpoints (`input-restart.nml`), the active `&Lammps_Params` block is automatically preserved alongside `lammps = T` in `&Control_Params`.
 
+### Option C long-range Yukawa correction
+
+Add the optional `&LongRange_Params` namelist to an NVT run. The Yukawa
+potential applies between particle centres in the periodic xy plane, including
+when `orient_3d` is enabled. Both centres must belong to selected species.
+Species indices are zero-based.
+
+```fortran
+&LongRange_Params
+  long_range = .true.
+  n_block = 5
+  yuk_A = 2.1295
+  yuk_kappa = 0.05612
+  yuk_rc = 6.0
+  yuk_types = 0
+/
+```
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `long_range` | `.false.` | Enable the corrector and write its parameters to restart input. |
+| `lr_mode` | `'correct'` | Use `'correct'` for Metropolis decisions or `'measure'` to keep every proposal and log its energy change. |
+| `n_block` | `1` | Whole checkerboard sweeps per block. Output, equilibration, and separately scheduled move batches can shorten a block. |
+| `lr_subsweeps` | `0` | Use whole sweeps at zero. With nonzero amplitude, `1`, `2`, or `4` overrides `n_block` and gives `4/k` blocks of `k` GPU sub-sweeps in each checkerboard iteration. |
+| `yuk_A` | `0` | Amplitude in `U/kT`. Zero preserves the original RNG and move schedule. |
+| `yuk_kappa` | `0` | Nonnegative screening parameter in inverse reduced length units. |
+| `yuk_rc` | `6` | Positive cutoff in reduced length units. For nonzero amplitude it must be at most half the shorter xy edge. |
+| `yuk_types` | `10*-1` | Select all species by default, or list the zero-based species to include. |
+| `lr_check` | `.false.` | Compare host and GPU Yukawa sums and verify bit-exact rollback after rejection. |
+
+For a minimum-image xy separation `r < yuk_rc`, the reduced energy is
+`T*yuk_A*(exp(-yuk_kappa*r)/r - exp(-yuk_kappa*yuk_rc)/yuk_rc)`.
+The energy is zero at and beyond the cutoff. The thermodynamic averages and
+`LR sample` lines include the Yukawa energy and its virial contribution
+`W_yukawa/(2*area)`. Each sample line gives the step, total energy per particle,
+Yukawa energy per particle, and pressure. NetCDF per-atom energies and frame
+pressures, and checkpoint drift diagnostics, use the short-range calculation.
+
+Scheduled swap, AVBMC, and VMMC batches each receive their own Yukawa decision.
+An uphill change is accepted in `correct` mode with probability
+`exp(-delta_U/T)`. Periodic and final reports give the actual acceptance rate,
+proposal mean and variance, mean Metropolis probability and
+`exp(-Var(delta_U/T)/2)`. Displacement tuning and swap-frequency adaptation
+are confined to equilibration when the Yukawa amplitude is nonzero.
+
+NpT with `long_range` enabled and HMC with nonzero Yukawa are unsupported.
+See [Option C validation](test_cases/longrange_option_c/README.md) for the
+proposal construction and T0–T4 commands.
+
 ### Thermodynamic Parameters
 - `temp0`, `temp1` - Initial and final reduced temperatures, $k_BT/\epsilon$
 - `pres` - Reduced 2D pressure $P\sigma^2/\epsilon$. For hard disks at the default $k_BT=1$, its numerical value is $\beta P\sigma^2$.

@@ -5,6 +5,7 @@
 !   Performs one complete Monte Carlo sweep over all checkerboard sets.
 !   The four xy parity sets are visited in shuffled order. Each GPU block
 !   updates one active cell while neighboring cells are read-only.
+!   Partial sweeps draw xy parity offsets independently with replacement.
 !
 ! AUTHORS:
 !   Antonio Díaz-Pozuelo   - adiaz@iqf.csic.es
@@ -14,7 +15,7 @@
 ! DATE:
 !   February 2026
 ! ==============================================================================
-Subroutine MCsweep()
+Subroutine MCsweep(nsub, count_cells)
 
      Use set_precision
      Use potential
@@ -26,13 +27,27 @@ Subroutine MCsweep()
      Use cuda_fortran, only: subsweepgpu
      Implicit None     ! Added to catch variable typos
      
-     Integer :: i, set_order(Nset_Cell,ndim_phys)
+     Integer, Optional, Intent(In) :: nsub
+     Logical, Optional, Intent(In) :: count_cells
+     Integer :: i, nsets, set_id, set_order(Nset_Cell,ndim_phys)
      Integer :: Offset(0:ndim_phys-1)
+     Real(wp) :: rnd
 
-     set_order = Indx_Set
-     Call rng_shuffle(Nset_Cell, set_order)
-     Do i = 1, Nset_Cell
-        Offset = set_order(i,:)
+     nsets = Nset_Cell
+     If (Present(nsub)) Then
+        nsets = nsub
+     Else
+        set_order = Indx_Set
+        Call rng_shuffle(Nset_Cell, set_order)
+     End If
+     Do i = 1, nsets
+        If (Present(nsub)) Then
+           Call Random_number(rnd)
+           set_id = Min(Nset_Cell, Int(rnd*Nset_Cell)+1)
+           Offset = Indx_Set(set_id,:)
+        Else
+           Offset = set_order(i,:)
+        End If
 
         ! Call GPU kernel to perform MC moves for all cells in this set
         ! Each GPU block handles one cell independently
@@ -48,7 +63,11 @@ Subroutine MCsweep()
 
      EndDo
      
-     ! A complete sweep visited each particle once.
+     If (Present(count_cells)) Then
+        If (.Not. count_cells) Return
+     End If
+     ! A full sweep visits all particles, and Nset_Cell independent draws
+     ! visit that many on average. Count a partial sweep iteration only once.
      no_mc_real = no_mc_real + natoms
 
 End Subroutine MCsweep
@@ -180,7 +199,7 @@ End Subroutine Convert_CB_RU
 !   - Intra-cell swaps: Tested across all four checkerboard sets in parallel.
 !   - Long-range cross-cell swaps: Tested between distant paired disjoint cells.
 ! ==============================================================================
-Subroutine MCswap_Checkerboard()
+Subroutine MCswap_Checkerboard(reverse)
 
      Use set_precision
      Use potential
@@ -192,22 +211,25 @@ Subroutine MCswap_Checkerboard()
      Use cuda_fortran, only: subsweep_swap_gpu, subsweep_cross_swap_gpu
      Implicit None
      
-     Integer :: i, set_order(Nset_Cell,ndim_phys)
+     Logical, Intent(In) :: reverse
+     Integer :: i, pass, stride, set_order(Nset_Cell,ndim_phys)
      Integer :: Offset(0:ndim_phys-1)
 
      If (.not. swap_moves .or. Npart_types < 2) Return
 
+     ! Each shuffled pass is reversible in law. Swap their order for the adjoint.
+     stride = Merge(-1,1,reverse)
      set_order = Indx_Set
-     Call rng_shuffle(Nset_Cell, set_order)
-     Do i = 1, Nset_Cell
-        Offset = set_order(i,:)
-        Call subsweep_swap_gpu(Offset, nswap_att, nswap_acc, En_tot)
-     End Do
-
-     Call rng_shuffle(Nset_Cell, set_order)
-     Do i = 1, Nset_Cell
-        Offset = set_order(i,:)
-        Call subsweep_cross_swap_gpu(Offset, nswap_att, nswap_acc, En_tot)
+     Do pass = (3-stride)/2, (3+stride)/2, stride
+        Call rng_shuffle(Nset_Cell, set_order)
+        Do i = 1, Nset_Cell
+           Offset = set_order(i,:)
+           If (pass == 1) Then
+              Call subsweep_swap_gpu(Offset, nswap_att, nswap_acc, En_tot)
+           Else
+              Call subsweep_cross_swap_gpu(Offset, nswap_att, nswap_acc, En_tot)
+           End If
+        End Do
      End Do
 
 End Subroutine MCswap_Checkerboard

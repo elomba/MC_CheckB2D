@@ -8,6 +8,7 @@ Subroutine Write_Input_File(istep)
    Use configuration, Only : ndim, ndim_phys
    Use potential
    Use utils
+   Use mod_longrange
    Implicit None
    Integer :: istep, istep_ini_new
    Integer :: J, Indx, Indx_tor, Indx_tor2, I, Indx2, K, Indx1, M
@@ -249,6 +250,8 @@ Subroutine Write_Input_File(istep)
       End If
    End If
 
+   ! NVFortran's default namelist output leaves character values unquoted.
+   If (long_range) Write(21, NML=LongRange_Params, DELIM='APOSTROPHE')
    Close(21)
 End Subroutine Write_Input_File
 
@@ -264,6 +267,7 @@ Subroutine Read_Input_Data
    Use, Intrinsic :: ieee_arithmetic, Only: ieee_is_finite
    Use potential 
    Use utils
+   Use mod_longrange
    Implicit None
    Integer :: i, j, k, l, m, Indx, Indx1, Indx2, ios, Indx_tor, Indx_tor2
    Integer :: i_fila, i_columna, angle_field
@@ -345,6 +349,10 @@ Subroutine Read_Input_Data
    read(20, NML=Lammps_Params, iostat=ios_lmp)
    rewind(20)
 
+   Read(20, NML=LongRange_Params, IOSTAT=ios)
+   If (ios > 0) Error Stop 'Invalid LongRange_Params namelist'
+   Rewind(20)
+
    ! Synchronize LAMMPS parameters from Lammps_Params namelist aliases
    if (timestep > 0.0_wp) tstep_hmc = timestep
    if (Nmd > 0) Nmd_hmc = Nmd
@@ -373,6 +381,15 @@ Subroutine Read_Input_Data
    if (.not. lammps) then
       Nmc_hmc = 0
    end if
+
+   If (long_range) Then
+      If (NpT) Error Stop 'LongRange_Params: NpT is unsupported with long_range enabled'
+      If (lammps .And. yuk_A /= 0.0_dkind) Error Stop 'LongRange_Params: HMC with nonzero Yukawa is unsupported in 2D'
+      If (.Not. All(ieee_is_finite([temp0,temp1])) .Or. Min(temp0,temp1) <= 0.0_wp) &
+         Error Stop 'LongRange_Params: temperature must be finite and positive'
+      Write(*, NML=LongRange_Params, DELIM='APOSTROPHE')
+      If (lr_subsweeps > 0 .And. yuk_A /= 0.0_dkind) Write(*,'(A)') ' Long range: lr_subsweeps overrides n_block'
+   End If
 
    ! If AVBMC is enabled, ensure valid positive frequencies for both regimes
    if (avbmc) then

@@ -467,9 +467,10 @@ CONTAINS
         End If
     End Subroutine get_cluster_mask
 
-    Subroutine run_cluster_analysis(istep)
+    Subroutine run_cluster_analysis(istep, graph_only)
         Use rundata, only : istep_ini, istep_fin
         Integer, Intent(IN) :: istep
+        Logical, Optional, Intent(In) :: graph_only
         Integer :: i, k, nb, cluster_id, size_max, nclustered, ncenters, indx, indxq, type_cl
         Integer :: queue(natoms), head, tail, curr
         Integer :: cluster_mask_host(natoms)
@@ -505,6 +506,10 @@ CONTAINS
         If (avbmc_graph_checks .And. istep >= avbmc_graph_check_from_step) &
             Call validate_cluster_graph_cpu(istep, cluster_mask_host)
         
+        If (Present(graph_only)) Then
+            If (graph_only) Return
+        End If
+
         ! 5. Run DBSCAN BFS search on Host (fast queue BFS on adjacency list)
         label(:) = 0
         cluster_id = 0

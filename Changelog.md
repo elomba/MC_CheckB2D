@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+- Added the optional NVT Option C corrector for shifted Yukawa interactions between selected particle centres in the periodic xy plane. It supports whole sweeps, blocks of 1, 2, or 4 checkerboard sub-sweeps, separate swap, AVBMC, and VMMC corrections, and a measurement mode. Thermodynamic averages include the Yukawa energy and area-based pressure contribution. NpT with the option enabled and HMC with nonzero Yukawa abort with an input error.
+
 ## [1.3.1] - 2026-11-28
 
 - Documented the 500,000-sweep `vmmc_efficiency` benchmark (two seeds): MC+VMMC coalesces at least 1.8-3.1x faster than plain MC or MC+AVBMC, which do not coalesce in the run; host VMMC overhead 8-13% of wall time.

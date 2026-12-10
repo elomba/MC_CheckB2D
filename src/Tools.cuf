@@ -214,7 +214,7 @@ Subroutine Initialize_variables
 End Subroutine Initialize_variables
 
 
-Subroutine Accumulate_averages(in_step, P_virial)
+Subroutine Accumulate_averages(in_step, P_virial, total_energy)
    Use set_precision
    Use properties 
    Use rundata, Only: temp, Neq, istep_ini, pot_int
@@ -223,6 +223,11 @@ Subroutine Accumulate_averages(in_step, P_virial)
    integer, intent(in) :: in_step
    Real(wp), intent(in), optional :: P_virial
 
+   Real(dkind), Intent(In), Optional :: total_energy
+   Real(dkind) :: sampled_energy
+
+   sampled_energy = en_tot
+   If (Present(total_energy)) sampled_energy = total_energy
    vol = box_area(h)
 
    rho=natoms/vol
@@ -230,8 +235,8 @@ Subroutine Accumulate_averages(in_step, P_virial)
       nav_count = nav_count + 1
       rho_av=rho_av+rho
       rho_sq_av=rho_sq_av+rho*rho
-      en_av=en_av+en_tot
-      en_sq_av=en_sq_av+en_tot*en_tot
+      en_av=en_av+sampled_energy
+      en_sq_av=en_sq_av+sampled_energy*sampled_energy
       lx_av=lx_av+box(0)
       ly_av=ly_av+box(1)
       lz_av=lz_av+box(2)
@@ -240,16 +245,18 @@ Subroutine Accumulate_averages(in_step, P_virial)
          P_virial_sq_av = P_virial_sq_av + P_virial*P_virial
       EndIf
    End If
-   write(40,'(i12,7f18.5)') in_step, temp,rho,vol,box,en_tot/natoms
+   write(40,'(i12,7f18.5)') in_step, temp,rho,vol,box,sampled_energy/natoms
 End Subroutine Accumulate_averages
 
 
-Subroutine Calculate_averages
+Subroutine Calculate_averages(include_yukawa)
    Use set_precision
    Use properties
    Use rundata
    Use configuration, Only : natoms
    Implicit None
+   Logical, Intent(In), Optional :: include_yukawa
+   Logical :: report_energy
    Real(wp) :: rho_mean, rho_err
    Real(wp) :: P_mean, P_err
    Real(dkind) :: en_mean, en_err
@@ -286,7 +293,9 @@ Subroutine Calculate_averages
 
    print*, c_cyan // ' --- THERMODYNAMIC AVERAGES ---' // c_reset
    write(*,'(A,F14.6,A,F12.6)') '  Average density      = ', rho_av, ' ± ', rho_err
-   If (pot_int /= -1) Then
+   report_energy = pot_int /= -1
+   If (Present(include_yukawa)) report_energy = report_energy .Or. include_yukawa
+   If (report_energy) Then
       write(*,'(A,F14.6,A,F12.6,F16.6)') '  Average energy       = ', en_av/natoms, ' ± ', en_err/natoms, en_av
    EndIf
    write(*,'(A,F14.6,A,F12.6)') '  Average pressure = ', P_virial_av, ' ± ', P_err
