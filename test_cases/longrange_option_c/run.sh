@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Each invocation writes only to a fresh directory under /tmp.
+# Each invocation writes to a fresh directory under LR_WORKDIR (default /tmp).
 set -euo pipefail
 
 here=$(cd -- "$(dirname -- "$0")" && pwd)
@@ -16,18 +16,19 @@ fi
 export PYTHONDONTWRITEBYTECODE=1
 
 case "$suite" in
-    all|controls|ensemble|measure|cpu|validation) ;;
-    *) printf 'Usage: %s [all|controls|ensemble|measure|cpu|validation]\n' "$0" >&2; exit 2 ;;
+    all|controls|ensemble|measure|cpu|validation|controls_algos|rollback_algos|ensemble_algos) ;;
+    *) printf 'Usage: %s [all|controls|ensemble|measure|cpu|validation|controls_algos|rollback_algos|ensemble_algos]\n' "$0" >&2
+       exit 2 ;;
 esac
-work=$(mktemp -d /tmp/mccb2d-longrange.XXXXXX)
-printf 'Validation output in %s\n' "$work"
-python3 "$here/prepare.py" "$work/cases"
-work=$work/cases
+output=$(mktemp -d "${LR_WORKDIR:-/tmp}/mccb2d-longrange.XXXXXX")
+printf 'Validation output in %s\n' "$output"
 
 run_case() {
     local case=$1 binary=${2:-"$option_bin"}
     if ! (cd "$work/$case" && "$binary" input.nml >run.log 2>&1) ||
         ! grep -q 'Simulation completely finished' "$work/$case/run.log"; then
+        printf 'Case %s failed. See %s\n' "$case" "$work/$case/run.log" >&2
+        grep -m 1 'ERROR STOP' "$work/$case/run.log" >&2 || true
         tail -n 25 "$work/$case/run.log"
         return 1
     fi
@@ -42,6 +43,40 @@ reject_case() {
     fi
     printf '%s: %s\n' "$case" "$message"
 }
+
+run_algorithm_group() {
+    local group=$1 work=$output/$1 case implementation
+    if [[ $group == controls_algos ]]; then
+        : "${baseline_bin:?Set BASELINE_BIN to the v1.3.1 build}"
+    fi
+    python3 "$here/prepare_algos.py" "$work" "$group" >"$output/$group.manifest"
+    printf '%s: %s cases\n' "$group" "$(wc -l <"$output/$group.manifest")"
+    while read -r case implementation; do
+        if [[ $implementation == baseline ]]; then
+            run_case "$case" "$baseline_bin"
+        else
+            run_case "$case"
+        fi
+    done <"$output/$group.manifest"
+    python3 "$here/summarize_algos.py" "$work" "$group"
+    if [[ $group == controls_algos ]]; then
+        for case in swap avbmc vmmc-swap; do
+            mkdir "$work/restart-$case"
+            cp "$work/zero-$case/input-restart.nml" "$work/restart-$case/input.nml"
+            cp "$work/zero-$case/data.restart" "$work/zero-$case"/base*.dat "$work/restart-$case/"
+            run_case "restart-$case"
+            printf 'T1 %s: zero-amplitude restart completed\n' "$case"
+        done
+    fi
+}
+
+if [[ $suite == *_algos ]]; then
+    run_algorithm_group "$suite"
+    exit
+fi
+
+work=$output/cases
+python3 "$here/prepare.py" "$work"
 
 if [[ $suite == cpu || $suite == controls || $suite == ensemble || $suite == all ]]; then
     (cd "$work" && "$nvfortran" -cuda -gpu=cc75,cc86,cc89,cc90,cc120 -tp="x86-64-$arch" -I"$build_dir" \
@@ -85,4 +120,9 @@ fi
 if [[ $suite == measure || $suite == all ]]; then
     for case in measure-{1,2,5,10,50} measure-sub-{1,2,4}; do run_case "$case"; done
     python3 "$here/summarize.py" "$work" measure
+fi
+if [[ $suite == all ]]; then
+    for group in controls_algos rollback_algos ensemble_algos; do
+        run_algorithm_group "$group"
+    done
 fi

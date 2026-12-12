@@ -78,3 +78,87 @@ srun -p gpu_short --gres=gpu:1 -c 4 -t 04:00:00 \
 The CPU-only `validation` group checks the error messages for NpT, HMC with
 nonzero Yukawa, invalid sub-sweep counts, a cutoff exceeding half the shorter
 xy edge, and an unknown mode.
+
+## Algorithm coverage
+
+The three groups below also run with `all`. They use a 36-particle,
+equimolar binary shifted-LJ fluid in an 11.4 × 11.4 periodic box, with
+distinct AA, AB and BB well depths. Only AA has the Yukawa interaction
+(`yuk_types=0` uses the internal species index).
+
+| Group | Checks |
+| --- | --- |
+| `controls_algos` | Run swap, AVBMC and VMMC+swap with a fixed seed for 100 sweeps each. Compare the disabled build with v1.3.1 and with the zero-amplitude run using the T0/T1 files and energy/pressure trace. Check AVBMC counters byte for byte, require 20/20 zero-amplitude blocks accepted in each case and reload all three zero-amplitude restarts. |
+| `rollback_algos` | Run swap, AVBMC, VMMC-only, checkerboard+VMMC and checkerboard+swap+AVBMC+VMMC with `yuk_A=250` and `lr_check=.true.`. Check the expected number of blocks and match every rejection to a bit-exact record. Require a rejection in each case and at least 300 in aggregate. The swap and AVBMC cases run without checkerboard sweeps or scheduled VMMC batches so their rejections are attributable to those moves. |
+| `ensemble_algos` | Compare the five rollback algorithms at `T=0.85`, `yuk_A=1.5` with plain checkerboard MC using the AA LJ+Yukawa table. Compare each zero-amplitude algorithm run with a separate plain LJ reference. VMMC-only uses `Nmove=0` and the mixed cases use `Nmove=4`. |
+
+Ensemble observables are E/N, U_long/N, pressure, and fractions of particles
+in connected components of sizes 1, 2, 3 and ≥4. An edge joins centers at
+minimum-image distances below 1.5. The analysis checks global composition in
+every production frame and compares the mean and variance of the local A
+fraction. Each local fraction counts the central particle and its neighbors
+within 1.5. Reference U_long/N comes from the AA pairs in the saved frames,
+and those same sums also check the corrected runs' reported Yukawa energies.
+
+The ensemble report gives the mean and standard error across independent
+replica means. It uses `abs(mean - reference_mean) / hypot(SE, reference_SE)`
+and a threshold of 3 for each observable. Replicas start from a mix of
+dispersed and clustered configurations. The diagnostics include swap
+acceptance, both AVBMC directions and kernels, and the complete VMMC
+pseudocluster histogram. VMMC must attempt sizes >2 at least 0.1% of the
+time and accept at least one such move. AVBMC's CSV reports attempts by
+kernel and direction, and the trajectory gives counts of frames with
+components larger than two. The isolated AVBMC rollback run starts with nine
+tetramers, which also gives a lower bound on attempts whose actual target
+was in a component larger than two. The first attempt of each batch through
+the first committed batch sees that initial state. AVBMC and VMMC acceptance
+counts describe inner moves, and the corrected runs report outer acceptance
+separately.
+
+### Production runs on Ladon
+
+Build and export the binaries as above with `ARCH=v4`. Then run from the
+repository root. The defaults are 16 seeds per arm, 1,000 equilibration
+sweeps and 4,000 production sweeps, with one sample every 20 sweeps. That is
+192 runs and 960,000 sweeps in the ensemble group. The sweep counts are
+configurable in multiples of 100 to align with the AVBMC counters. Set
+`LR_WORKDIR` to an existing scratch directory if you want to retain logs
+outside the node's `/tmp`. The ensemble wall time has yet to be measured on
+the RTX PRO 4500.
+
+```bash
+export ARCH=v4 LR_SMOKE=0
+export LR_SEEDS=16 LR_EQ=1000 LR_SWEEPS=4000 LR_ROLLBACK_SWEEPS=400
+srun -p gpu_short -w ladon28 --gres=gpu:1 -c 4 -t 00:10:00 \
+    test_cases/longrange_option_c/run.sh controls_algos
+srun -p gpu_short -w ladon28 --gres=gpu:1 -c 4 -t 00:10:00 \
+    test_cases/longrange_option_c/run.sh rollback_algos
+srun -p gpu_short -w ladon28 --gres=gpu:1 -c 4 -t 01:30:00 \
+    test_cases/longrange_option_c/run.sh ensemble_algos
+```
+
+For a reduced local smoke attempt, use v3 binaries and set
+`ARCH=v3 LR_SMOKE=1 LR_SEEDS=2 LR_EQ=100 LR_SWEEPS=200 LR_ROLLBACK_SWEEPS=200`.
+Smoke mode reports z-scores above 3 without failing on them and uses a
+200-rejection aggregate minimum. The structural and move-coverage checks
+still apply.
+
+## Original suite results (2026-12-12)
+
+Run with `ARCH=v4` on a Blackwell RTX PRO 4500 (`ladon28`; `ARCH=v3` on an
+RTX A2000 for T0-T2).
+
+| Test | Result |
+| --- | --- |
+| T0, T1 | 0 byte differences against the v1.3.1 baseline in LJ-table and LJ-table plus VMMC; 12/12 blocks accepted at `yuk_A=0`. |
+| T2 | Host and CUDA sums agree (relative error 0 at printed precision); 40/40 whole-sweep and 240/240 sub-sweep rollbacks bit-exact. |
+| T3 | All 18 comparisons within 2.04 combined standard errors (`n_block` 1, 2, 5: max 0.87, 0.87, 2.04; `lr_subsweeps` 1, 2, 4: max 0.47, 1.47, 0.45). Acceptance 0.945, 0.938, 0.930 for `n_block` 1, 2, 5 and 0.970, 0.962, 0.951 for 1, 2, 4 sub-sweeps. The `n_block=5` run is about 2 sigma below the reference in total energy and pressure (correlated). |
+| T4 | Block counts as scheduled (8000 to 40); sd(dU) rises from 0.30 (1 sub-sweep) to 0.49 (4 sub-sweeps) and from 0.54 (1 sweep) to 1.08 (50 sweeps); unit actual acceptance. |
+
+HMC and NpT with Yukawa are rejected at input.
+
+### Results for swap / AVBMC / VMMC (2026-12-12, local RTX A2000, ARCH=v3)
+
+- `controls_algos`: option off and `yuk_A=0` are byte-identical to v1.3.1 for swap, AVBMC and VMMC+swap (20/20 blocks accepted).
+- `rollback_algos`: 1492 bit-exact rollbacks (swap 343, AVBMC 84, VMMC-only 140, VMMC 314, combined 611). The swap case keeps `Nmove=1` because swap-only with `Nmove=0` crashes already in v1.3.1 (pre-existing, unrelated to Option C).
+- `ensemble_algos` (24 seeds, 500 eq + 3000 sweeps): swap, AVBMC, VMMC and combined agree with the tabulated-Yukawa reference within 3 sigma. A first 6-seed run gave f3 at 3.0-4.2 sigma, traced to a low fluctuation of the single shared reference; it disappeared with 24 seeds. VMMC-only (`Nmove=0`, 18 moves) deviates by 2.9-3.5 sigma (E/N, f4+), but its `yuk_A=0` control deviates by the same amount in E/N (2.9 sigma) relative to plain MC, so the offset is intrinsic to VMMC-only in 2D and not caused by Option C.
