@@ -56,14 +56,16 @@ with aggregation volume bias Monte Carlo (AVBMC) using disk-shaped
 proposal regions, host virtual-move Monte Carlo (VMMC) with rigid
 pseudocluster translations and rotations, GPU identity swaps for
 multicomponent mixtures, and Hybrid Monte Carlo coupled in memory to
-two-dimensional LAMMPS molecular dynamics. We document the algorithms
+two-dimensional LAMMPS molecular dynamics. For $NVT$ runs, a block
+Metropolis corrector restores a longer-ranged shifted Yukawa interaction that is
+omitted from the short-range sweeps. We document the algorithms
 and the acceptance tests against LAMMPS, exact two-particle quadrature,
 the hard-disk equation of state, and plain Metropolis sampling. In a
 binary patchy-particle benchmark VMMC reaches
 a percolating, coalesced state at least $1.8$--$3.1$ times earlier (in
 sweeps) than plain MC and AVBMC, neither of which coalesced in the run.
-This document accompanies release 1.3.1 of the code and is provided as
-technical documentation.
+This document accompanies release 1.3.1 of the code, plus the long-range
+corrector added afterwards, and is provided as technical documentation.
 \end{abstract}
 
 \begin{keyword}
@@ -113,7 +115,9 @@ aggregation volume bias Monte Carlo (AVBMC)
 \cite{chen2000avbmc,chen2001avbmc}, virtual-move Monte Carlo (VMMC)
 \cite{whitelam2007avoiding,whitelam2009role}, identity swaps, and Hybrid
 Monte Carlo \cite{duane1987hybrid,mehlig1992hybrid} with LAMMPS
-\cite{thompson2022lammps}. This manuscript describes the planar
+\cite{thompson2022lammps}. A block Metropolis corrector for an additional
+long-range Yukawa interaction, ported from the three-dimensional code,
+extends the reach of the short-range checkerboard sweeps. This manuscript describes the planar
 specifics of each of these elements and the tests that were run to check them.
 It is intended as technical documentation of the code, and not as a
 performance study: we do not report two-dimensional scaling
@@ -396,6 +400,38 @@ HMC for \texttt{SSP} is not supported in two dimensions and is rejected at
 start-up. The coordinates and velocities are passed to LAMMPS through its library interface
 (\texttt{scatter\_atoms}).
 
+\subsection{Long-Range Block Correction (Shifted Yukawa)}
+\label{sec:algo_lr}
+
+The checkerboard cell size is set by the interaction range, which makes
+long-ranged interactions expensive. For $NVT$ runs the code therefore allows
+an additional shifted Yukawa interaction between the centers of selected
+species (\texttt{yuk\_types}), evaluated for the minimum-image planar
+separation $r<r_c$,
+\begin{equation}
+ U_Y(r)=k_BT\,A\left[\frac{e^{-\kappa r}}{r}-\frac{e^{-\kappa r_c}}{r_c}\right],
+ \label{eq:yukawa}
+\end{equation}
+with amplitude $A$ (\texttt{yuk\_A}, in units of $k_BT$), screening parameter
+$\kappa$ and cutoff $r_c\le L_{\min}/2$. The interaction is not included in
+the GPU sweeps. A block of $n_b$ complete checkerboard sweeps
+(\texttt{n\_block}), or, alternatively, $4/k$ blocks of $k=1,2,4$ GPU
+sub-sweeps per checkerboard iteration (\texttt{lr\_subsweeps}), is generated
+with the short-range potential only, and the whole block is then accepted with
+probability $\min\{1,\exp[-\beta(U_Y'-U_Y)]\}$. This is a valid
+Metropolis--Hastings step if the block proposal is reversible with respect to the
+short-range Boltzmann factor; for whole-sweep blocks the code therefore
+selects randomly a forward or a reversed ordering of the sublattice sweeps.
+On rejection the positions, orientations, cell lists and short-range energy
+saved at the start of the block are restored. The Yukawa energy and virial are
+computed in double precision, on the host and on the GPU, and the reported
+pressure includes the term $W_Y/(2\,\mathrm{area})$. Scheduled swap, AVBMC
+and VMMC batches are corrected as separate blocks. A mode
+\texttt{lr\_mode='measure'} keeps every proposal and only logs
+$\Delta U_Y$. $NpT$ runs and HMC with a nonzero amplitude are rejected at
+input. With $A=0$ the random number stream and the move schedule are those of
+the uncorrected code.
+
 \section{Software Description}
 \label{sec:software}
 
@@ -456,6 +492,10 @@ Variable & Default & Meaning \\
 \texttt{vmmc\_dmax}, \texttt{vmmc\_rotmax} & 0.2, 0.3 & Translation disk radius; maximum rotation angle (rad) \\
 \texttt{vmmc\_alpha} & 1.0 & Exponent of the pseudocluster size cap, in $[0,1]$ \\
 \texttt{swap\_moves} & \texttt{.false.} & Identity swaps (two or more species) \\
+\texttt{long\_range}, \texttt{lr\_mode} & \texttt{.false.}, \texttt{'correct'} & Yukawa block corrector (\texttt{\&LongRange\_Params}); \texttt{'measure'} only logs $\Delta U_Y$ \\
+\texttt{n\_block}, \texttt{lr\_subsweeps} & 1, 0 & Sweeps per block; 1, 2 or 4 GPU sub-sweeps per block \\
+\texttt{yuk\_A}, \texttt{yuk\_kappa}, \texttt{yuk\_rc} & 0, 0, 6 & Yukawa amplitude ($k_BT$), screening, cutoff \\
+\texttt{yuk\_types}, \texttt{lr\_check} & all, \texttt{.false.} & Species with Yukawa (zero-based); host--GPU and rollback checks \\
 \hline
 \end{tabular}
 \end{table*}
@@ -646,6 +686,53 @@ two-dimensional Maxwell mean of $64$ and standard deviation of $8$, the
 Hamiltonian change of the trajectory was $+3.8\times10^{-4}$ (acceptance
 probability $0.9996$), and the code rejects rigid-body \texttt{SSP} HMC.
 
+\subsection{Long-Range Block Correction}
+\label{sec:verif_lr}
+
+The sweep tests of the corrector were run on a local RTX A2000 and on RTX
+PRO 4500 Blackwell GPUs, with the same results; the tests with swaps, AVBMC
+and VMMC were run on the A2000 only. With the option off, and with $A=0$, the output
+files and the energy and pressure traces are byte-identical to release
+1.3.1 for the Lennard-Jones table with and without VMMC (and also for swaps,
+AVBMC and VMMC with swaps), and all blocks are accepted at $A=0$. For a
+test configuration, the host and GPU Yukawa energies and virials agree to
+the last digit, and a two-species configuration reproduces the closed-form
+host energy and virial. With \texttt{lr\_check}, the
+state after every rejected block is bit-identical to the saved one: 40 of 40
+rejections of whole-sweep blocks and 240 of 240 of sub-sweep blocks in the
+sweep tests, and 1492 rejections in the tests with swaps (343), AVBMC
+(84), VMMC alone (140), MC+VMMC (314) and the combination of the three (611).
+The input checks reject $NpT$ with the corrector, HMC with a nonzero
+amplitude, invalid \texttt{lr\_subsweeps} or mode, and a cutoff larger than
+half the box.
+
+The sampling tests compare corrected runs with plain MC in which the Yukawa
+interaction is included in the tabulated potential, using the $3\sigma$
+criterion of the other tests. For 120
+particles at $k_BT=1$, all 18 comparisons (energy, pressure and Yukawa energy
+for 1, 2 and 5 sweeps per block and 1, 2 and 4 sub-sweeps) are within
+$2.04$ combined standard errors, with block acceptances of $0.945$, $0.938$
+and $0.930$ for 1, 2 and 5 sweeps. In \texttt{'measure'} mode the standard deviation
+of $\Delta U_Y$ grows with the block size ($0.54\to1.08$ for 1 to 50 sweeps,
+$0.30\to0.49$ for 1 to 4 sub-sweeps), as expected.
+For a 36-particle binary mixture with the Yukawa interaction acting on one
+species, the same comparison was made with swaps, AVBMC, VMMC (alone and with
+the single-particle sweeps), and the three combined, with 24 seeds of 3000
+production sweeps each, and with the energy, pressure, the fractions of
+clusters of size 1, 2, 3 and $\ge4$ and the local composition as observables. All
+of them agree with the tabulated-Yukawa reference within $3\sigma$, except
+VMMC alone (next paragraph). A first
+run with 6 seeds showed the size-3 fraction at $3.0$--$4.2\sigma$, which was
+traced to a low fluctuation of the single reference run shared by all comparisons, and
+disappeared with 24 seeds. VMMC alone deviated by $2.9$--$3.5\sigma$ in
+energy and in the fraction of clusters of size $\ge4$, but its $A=0$ control
+deviated equally from plain MC. With 400 seeds per variant, VMMC alone
+($-0.6652(7)$ and $-0.6670(14)$ for 1 and 5 sweeps between batches) agrees
+with plain MC ($-0.6648(7)$) in the energy per particle, so we
+attribute this deviation to statistics and not to a bias of the algorithm.
+These tests were run at reduced size because the production
+cluster was unavailable; production-size runs are pending.
+
 \section{Conclusions}
 \label{sec:conclusions}
 
@@ -653,7 +740,8 @@ We have documented \texttt{MCCB-gpu 2D}, a GPU checkerboard Monte Carlo
 code for two-dimensional fluids, with a four-sublattice, eight-neighbor
 decomposition, area-based $NpT$ sampling, hard-disk, Lennard-Jones, tabulated and patchy models with planar or confined three-dimensional
 orientations, and the AVBMC, VMMC, identity-swap and Hybrid Monte
-Carlo algorithms. The acceptance tests agree with LAMMPS, with exact
+Carlo algorithms, together with an optional block corrector for a
+long-range Yukawa interaction. The acceptance tests agree with LAMMPS, with exact
 two-particle quadrature, with the hard-disk equation of state, and, for VMMC, with plain Metropolis sampling. In a
 binary patchy benchmark VMMC coalesces clusters at least $1.8$--$3.1$ times
 earlier in sweeps than plain MC or AVBMC.
@@ -663,7 +751,8 @@ two-dimensional scaling benchmarks, and the AVBMC and swap algorithms
 have not been verified by independent detailed-balance studies in the planar code. Torsional
 \texttt{LJG} is available only with \texttt{orient\_3d}. Rigid-body HMC
 for \texttt{SSP} is not supported. VMMC treats pairs of exactly zero energy as non-interacting,
-and the size-cap exponent \texttt{vmmc\_alpha}$<1$ is experimental. The
+the long-range corrector is available only for $NVT$ without HMC and its
+tests have so far been run at reduced size, and the size-cap exponent \texttt{vmmc\_alpha}$<1$ is experimental. The
 code and the tests are distributed with the repository.
 
 \section*{Declaration of generative AI and AI-assisted technologies}
