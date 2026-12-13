@@ -1,6 +1,6 @@
 # MC_CheckB2D
 
-**Version 1.3.1** - GPU-accelerated Monte Carlo for two-dimensional particle systems in NVT and NpT. This port starts from MC_Checkerboard 2.9.2 and retains its CUDA Fortran checkerboard layout and three-coordinate file formats.
+**Version 1.4.0** - GPU-accelerated Monte Carlo for two-dimensional particle systems in NVT and NpT. This port starts from MC_Checkerboard 2.9.2 and retains its CUDA Fortran checkerboard layout and three-coordinate file formats.
 
 Particle centers move in the periodic xy plane. On input, all z coordinates must agree within `1e-6`. The input z bounds are ignored. The code recenters particles to exactly `z = 0` and uses z bounds `[-0.5, 0.5)` for every data file and trajectory. The internal scaled z coordinate is `0.5`. The cell grid is genuinely two-dimensional: one layer along z, eight neighbor cells per cell and four xy parity sets for the checkerboard.
 
@@ -877,6 +877,7 @@ Computing resources provided by CSIC.
 
 For a complete record see [Changelog.md](Changelog.md).
 
+- **V1.4.0** (December 2026) Optional NVT long-range Yukawa block corrector (Option C) with swap, AVBMC and VMMC corrections, plus its validation suite.
 - **V1.3.1** (November 2026) `vmmc_alpha` (experimental for α < 1) and the 500,000-sweep VMMC efficiency benchmark.
 - **V1.3** (November 2026) Host virtual-move Monte Carlo, with corrected reverse-balanced linking and a binary SSP coarsening example.
 

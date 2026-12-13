@@ -7,9 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased]
+## [1.4.0] - 2026-12-13
 
 - Added the optional NVT Option C corrector for shifted Yukawa interactions between selected particle centres in the periodic xy plane. It supports whole sweeps, blocks of 1, 2, or 4 checkerboard sub-sweeps, separate swap, AVBMC, and VMMC corrections, and a measurement mode. Thermodynamic averages include the Yukawa energy and area-based pressure contribution. NpT with the option enabled and HMC with nonzero Yukawa abort with an input error.
+- Added the Option C validation suite in `test_cases/longrange_option_c` (`controls`, `rollback`, `ensemble`, and the `*_algos` groups for swap, AVBMC and VMMC). With the option off or `yuk_A=0` the outputs are byte-identical to 1.3.1; 1492 bit-exact rollbacks were verified across the algorithms; ensemble comparisons agree with a tabulated-Yukawa reference within 3 sigma (reduced-size runs on local RTX A2000 and RTX PRO 4500 Blackwell; production-size runs pending).
+- Documented the long-range corrector in the manuscript.
 
 ## [1.3.1] - 2026-11-28
 
